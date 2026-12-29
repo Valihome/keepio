@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Activity,
   ArchiveRestore,
+  Clock,
   Folder,
   Layers,
   Pencil,
@@ -9,6 +10,7 @@ import {
   Plus,
   ScrollText,
   Shield,
+  SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
 import type {
@@ -240,6 +242,57 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         >
                           <Shield className="h-3 w-3" />
                           {t('dashboard.readOnlyCount', { count: readOnlyCount })}
+                        </span>
+                      )}
+                      {job.schedule_cron && (
+                        <span
+                          className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium tabular-nums"
+                          style={{
+                            backgroundColor: 'var(--accent-primary-soft)',
+                            color: 'var(--accent-primary)',
+                          }}
+                        >
+                          <Clock className="h-3 w-3" />
+                          {t(`dashboard.schedule.${job.schedule_cron}`)} ·{' '}
+                          {`${String(job.schedule_hour ?? 3).padStart(2, '0')}:00`}
+                        </span>
+                      )}
+                      {(job.include_extensions ||
+                        job.exclude_extensions ||
+                        job.min_file_size_bytes > 0) && (
+                        <span
+                          className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium"
+                          style={{
+                            backgroundColor: 'var(--bg-subtle)',
+                            color: 'var(--text-secondary)',
+                          }}
+                          title={[
+                            job.include_extensions ? `+ ${job.include_extensions}` : null,
+                            job.exclude_extensions ? `- ${job.exclude_extensions}` : null,
+                            job.min_file_size_bytes > 0
+                              ? `>= ${formatBytes(job.min_file_size_bytes)}`
+                              : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' | ')}
+                        >
+                          <SlidersHorizontal className="h-3 w-3" />
+                          {[
+                            job.include_extensions
+                              ? t('dashboard.filters.extensionsCount', {
+                                  count: job.include_extensions
+                                    .split(',')
+                                    .filter(Boolean).length,
+                                })
+                              : null,
+                            job.min_file_size_bytes > 0
+                              ? t('dashboard.filters.minSizePrefix', {
+                                  size: formatBytes(job.min_file_size_bytes),
+                                })
+                              : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ') || t('dashboard.filters.customBadge')}
                         </span>
                       )}
                     </div>

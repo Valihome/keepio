@@ -11,13 +11,115 @@ use walkdir::WalkDir;
 use crate::db::dedup::{
     canonical_pair, CandidateFile, FileUpsertOutcome, NewDuplicateGroup, NewDuplicateItem,
 };
-use crate::db::jobs::Job;
+use crate::db::jobs::{parse_normalized_extensions, Job};
 use crate::db::{unix_timestamp_secs, Database};
 use crate::error::AppError;
 use crate::fs_safe::{
     comparable_path, compute_full_sha256, compute_partial_hash, is_excluded_os_name,
     normalize_path_string,
 };
+
+#[derive(Debug, Clone)]
+pub enum ScanTrigger {
+    Manual,
+    Scheduler {
+        schedule_cron: String,
+        schedule_hour: u8,
+        scheduled_at_iso: String,
+    },
+}
+
+/// Per-job file filters evaluated during Stage 1 (Walkdir) before database indexing or hashing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FileFilter {
+    pub include_extensions: Vec<String>,
+    pub exclude_extensions: Vec<String>,
+    pub min_file_size_bytes: i64,
+}
+
+impl FileFilter {
+    pub fn from_job(job: &Job) -> Self {
+        Self::new(
+            job.include_extensions.as_deref(),
+            job.exclude_extensions.as_deref(),
+            job.min_file_size_bytes,
+        )
+    }
+
+    pub fn new(
+        include_extensions: Option<&str>,
+        exclude_extensions: Option<&str>,
+        min_file_size_bytes: i64,
+    ) -> Self {
+        Self {
+            include_extensions: parse_normalized_extensions(include_extensions),
+            exclude_extensions: parse_normalized_extensions(exclude_extensions),
+            min_file_size_bytes: min_file_size_bytes.max(0),
+        }
+    }
+
+    /// Returns `true` if `path` passes both `include_extensions` and `exclude_extensions`
+    /// (case-insensitive; exclude takes precedence over include).
+    pub fn matches_path(&self, path: &Path) -> bool {
+        if !self.include_extensions.is_empty()
+            && !self
+                .include_extensions
+                .iter()
+                .any(|rule| path_matches_extension_rule(path, rule))
+        {
+            return false;
+        }
+
+        if self
+            .exclude_extensions
+            .iter()
+            .any(|rule| path_matches_extension_rule(path, rule))
+        {
+            return false;
+        }
+
+        true
+    }
+
+    /// Returns `true` if `size` meets `min_file_size_bytes`.
+    pub fn matches_size(&self, size: i64) -> bool {
+        self.min_file_size_bytes <= 0 || size >= self.min_file_size_bytes
+    }
+
+    /// Returns `true` if a file with `path` and `size` should be indexed and hashed.
+    pub fn matches_file(&self, path: &Path, size: i64) -> bool {
+        self.matches_path(path) && self.matches_size(size)
+    }
+}
+
+fn path_matches_extension_rule(path: &Path, normalized_rule: &str) -> bool {
+    if normalized_rule.is_empty() {
+        return false;
+    }
+
+    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        if ext.eq_ignore_ascii_case(normalized_rule) {
+            return true;
+        }
+    }
+
+    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+        let name_lower = name.to_ascii_lowercase();
+        // Match dotfiles such as `.DS_Store` against `ds_store`.
+        if name_lower.starts_with('.') && name_lower.trim_start_matches('.') == normalized_rule {
+            return true;
+        }
+        // Match compound names / extensions such as `thumbs.db` or `tar.gz`.
+        if normalized_rule.contains('.')
+            && (name_lower == normalized_rule
+                || name_lower.ends_with(&format!(".{normalized_rule}")))
+        {
+            return true;
+        }
+    }
+
+    false
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ControlState {
@@ -199,12 +301,49 @@ impl ScanManager {
         let _ = sender.send(event);
     }
 
-    /// Starts an asynchronous incremental scan for `job`.
+    /// Starts an asynchronous incremental scan for `job` triggered manually by the user.
     pub async fn start_job(
         &self,
         db: Database,
         job: Job,
         cpu_cores: usize,
+    ) -> Result<(), AppError> {
+        self.start_job_with_trigger(db, job, cpu_cores, ScanTrigger::Manual)
+            .await
+    }
+
+    /// Starts an asynchronous incremental scan for `job` triggered by the background scheduler.
+    pub async fn start_scheduled_job(
+        &self,
+        db: Database,
+        job: Job,
+        cpu_cores: usize,
+        scheduled_at_iso: String,
+    ) -> Result<(), AppError> {
+        let schedule_cron = job
+            .schedule_cron
+            .clone()
+            .unwrap_or_else(|| "scheduled".to_string());
+        let schedule_hour = job.schedule_hour;
+        self.start_job_with_trigger(
+            db,
+            job,
+            cpu_cores,
+            ScanTrigger::Scheduler {
+                schedule_cron,
+                schedule_hour,
+                scheduled_at_iso,
+            },
+        )
+        .await
+    }
+
+    async fn start_job_with_trigger(
+        &self,
+        db: Database,
+        job: Job,
+        cpu_cores: usize,
+        trigger: ScanTrigger,
     ) -> Result<(), AppError> {
         let job_id = job.id.clone();
         let (control, control_rx) = JobControl::new();
@@ -226,8 +365,18 @@ impl ScanManager {
 
         let db_for_status = db.clone();
         let id_for_status = job_id.clone();
-        if let Err(err) = tokio::task::spawn_blocking(move || {
-            db_for_status.set_job_status(&id_for_status, "running", true)
+        let scheduled_at_for_db = match &trigger {
+            ScanTrigger::Scheduler {
+                scheduled_at_iso, ..
+            } => Some(scheduled_at_iso.clone()),
+            ScanTrigger::Manual => None,
+        };
+        if let Err(err) = tokio::task::spawn_blocking(move || -> Result<(), rusqlite::Error> {
+            db_for_status.set_job_status(&id_for_status, "running", true)?;
+            if let Some(ref iso) = scheduled_at_for_db {
+                db_for_status.set_job_last_scheduled_run_at(&id_for_status, iso)?;
+            }
+            Ok(())
         })
         .await
         .map_err(|e| AppError::Internal(e.to_string()))?
@@ -245,14 +394,37 @@ impl ScanManager {
             let jname = job.name.clone();
             let profile = job.throttle_profile.clone();
             let folder_count = job.folders.len();
-            let _ = tokio::task::spawn_blocking(move || {
-                db_log.log_activity(
-                    Some(&jid),
-                    "info",
-                    "scan",
-                    &format!("Scanare pornită pentru „{jname}” (profil: {profile}, {folder_count} foldere)"),
-                    None,
-                );
+            let trigger_for_log = trigger.clone();
+            let _ = tokio::task::spawn_blocking(move || match trigger_for_log {
+                ScanTrigger::Manual => {
+                    db_log.log_activity(
+                        Some(&jid),
+                        "info",
+                        "scan",
+                        &format!(
+                            "Scanare pornită pentru „{jname}” (profil: {profile}, {folder_count} foldere)"
+                        ),
+                        None,
+                    );
+                }
+                ScanTrigger::Scheduler {
+                    schedule_cron,
+                    schedule_hour,
+                    scheduled_at_iso,
+                } => {
+                    let details = format!(
+                        "Sursă: scheduler\nProgramare: {schedule_cron} @ {schedule_hour:02}:00\nMoment pornire: {scheduled_at_iso}\nProfil: {profile} ({folder_count} foldere)"
+                    );
+                    db_log.log_activity(
+                        Some(&jid),
+                        "info",
+                        "scheduler",
+                        &format!(
+                            "Scanare programată pornită pentru „{jname}” ({schedule_cron}, {schedule_hour:02}:00)"
+                        ),
+                        Some(&details),
+                    );
+                }
             })
             .await;
         }
@@ -541,6 +713,7 @@ async fn run_scan_pipeline(
 
     let folder_ids: Vec<i64> = job.folders.iter().map(|f| f.id).collect();
     let quarantine_cmp = comparable_path(Path::new(&job.quarantine_dir));
+    let file_filter = FileFilter::from_job(&job);
     let mut seen_paths: HashSet<String> = HashSet::new();
 
     // =========================================================================
@@ -555,10 +728,11 @@ async fn run_scan_pipeline(
         let folder_id = folder.id;
         let folder_path = PathBuf::from(&folder.path);
         let q_cmp = quarantine_cmp.clone();
+        let filter_c = file_filter.clone();
         let (tx, mut rx) = mpsc::channel::<WalkMessage>(128);
 
         let walker_handle = tokio::task::spawn_blocking(move || {
-            walk_folder(folder_id, &folder_path, &q_cmp, tx);
+            walk_folder(folder_id, &folder_path, &q_cmp, &filter_c, tx);
         });
 
         while let Some(msg) = rx.recv().await {
@@ -967,6 +1141,7 @@ fn walk_folder(
     folder_id: i64,
     folder_path: &Path,
     quarantine_cmp: &Path,
+    filter: &FileFilter,
     tx: mpsc::Sender<WalkMessage>,
 ) {
     if !folder_path.exists() {
@@ -1004,10 +1179,18 @@ fn walk_folder(
                     continue;
                 }
 
+                // Stage 1 extension filtering before metadata lookup or hashing.
+                if !filter.matches_path(entry.path()) {
+                    continue;
+                }
+
                 let path_str = normalize_path_string(entry.path());
                 match entry.metadata() {
                     Ok(meta) => {
                         let size = meta.len() as i64;
+                        if !filter.matches_size(size) {
+                            continue;
+                        }
                         let mtime = metadata_mtime_secs(&meta);
                         if tx
                             .blocking_send(WalkMessage::File {
@@ -1072,10 +1255,54 @@ fn system_time_to_unix_secs(time: SystemTime) -> i64 {
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
+    use std::path::Path;
 
     use crate::db::dedup::CandidateFile;
 
-    use super::build_auto_keep_groups;
+    use super::{build_auto_keep_groups, FileFilter};
+
+    #[test]
+    fn file_filter_matches_include_and_exclude_case_insensitively() {
+        let filter = FileFilter::new(Some(".JPG, png , .MP4"), Some(".tmp, ds_store, Thumbs.db"), 0);
+
+        assert!(filter.matches_path(Path::new("/photos/VACATION.JPG")));
+        assert!(filter.matches_path(Path::new("/photos/shot.png")));
+        assert!(filter.matches_path(Path::new("/videos/clip.Mp4")));
+        assert!(!filter.matches_path(Path::new("/docs/report.pdf")));
+        assert!(!filter.matches_path(Path::new("/photos/temp.TMP")));
+        assert!(!filter.matches_path(Path::new("/photos/.DS_Store")));
+        assert!(!filter.matches_path(Path::new("/photos/Thumbs.db")));
+        assert!(!filter.matches_path(Path::new("/photos/no_extension_jpg")));
+
+        // Exclude takes precedence over include.
+        let overlap = FileFilter::new(Some("jpg,png"), Some("PNG"), 0);
+        assert!(overlap.matches_path(Path::new("/a/photo.jpg")));
+        assert!(!overlap.matches_path(Path::new("/a/photo.PNG")));
+
+        // Empty include allows all extensions except excluded ones.
+        let exclude_only = FileFilter::new(None, Some("tmp,thumbs.db,tar.gz"), 0);
+        assert!(exclude_only.matches_path(Path::new("/a/readme.txt")));
+        assert!(exclude_only.matches_path(Path::new("/a/notes.db")));
+        assert!(!exclude_only.matches_path(Path::new("/a/cache.tmp")));
+        assert!(!exclude_only.matches_path(Path::new("/a/Thumbs.db")));
+        assert!(!exclude_only.matches_path(Path::new("/a/backup.TAR.GZ")));
+    }
+
+    #[test]
+    fn file_filter_enforces_min_file_size_bytes() {
+        let filter = FileFilter::new(Some("jpg"), None, 1024);
+
+        assert!(!filter.matches_file(Path::new("/a/tiny.jpg"), 0));
+        assert!(!filter.matches_file(Path::new("/a/small.jpg"), 1023));
+        assert!(filter.matches_file(Path::new("/a/exact.jpg"), 1024));
+        assert!(filter.matches_file(Path::new("/a/large.jpg"), 5_000_000));
+        assert!(!filter.matches_file(Path::new("/a/large.png"), 5_000_000));
+
+        // Zero threshold allows all sizes.
+        let zero_filter = FileFilter::new(None, None, 0);
+        assert!(zero_filter.matches_size(0));
+        assert!(zero_filter.matches_size(1));
+    }
 
     fn candidate(
         id: i64,

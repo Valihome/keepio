@@ -71,7 +71,9 @@
     "dryRun": "Simulează aplicarea regulilor Auto-Keep pe grupurile în așteptare fără să atingă discul sau baza de date. Afișează numărul exact de fișiere, spațiul eliberat și garanția 0 fișiere din Read-Only.",
     "applyAutoKeep": "Mută într-un singur lot de carantină toate copiile exacte (SHA-256) recomandate QUARANTINE, respectând Read-Only și Zero Suprascriere (_1, _2, _3). Reversibil printr-un singur click.",
     "ignorePair": "Marchează grupul ca ignorat și salvează perechile în tabela ignored_pairs pentru ca scanările viitoare să nu le mai raporteze.",
-    "zeroOverwrite": "Regula Zero Suprascriere: dacă la destinație (carantină sau Restore) există deja un fișier cu același nume, Keepio adaugă automat _1, _2, _3 înainte de extensie și nu suprascrie nimic."
+    "zeroOverwrite": "Regula Zero Suprascriere: dacă la destinație (carantină sau Restore) există deja un fișier cu același nume, Keepio adaugă automat _1, _2, _3 înainte de extensie și nu suprascrie nimic.",
+    "fileFilters": "Filtrele se aplică încă din Stage 1 (Walkdir), înainte de hashing: scanează doar extensiile dorite, ignoră fișierele temporare și sare peste fișierele mai mici decât pragul ales.",
+    "jobSchedule": "Rulează automat acest job în fundal la ora locală aleasă (Zilnic, Săptămânal sau Lunar), fără a porni dublu în aceeași fereastră sau peste o scanare activă."
   },
   "dashboard": {
     "title": "Dashboard & Job-uri",
@@ -91,6 +93,19 @@
     "reviewDuplicates": "Review",
     "viewLog": "Vezi jurnal",
     "deleteConfirm": "Ștergi job-ul „{{name}}”? Fișierele de pe disc nu vor fi atinse.",
+    "schedule": {
+      "manual": "Manual (Dezactivat)",
+      "manualShort": "Manual",
+      "daily": "Zilnic",
+      "weekly": "Săptămânal",
+      "monthly": "Lunar"
+    },
+    "filters": {
+      "allSummary": "Toate fișierele",
+      "extensionsCount": "{{count}} ext.",
+      "minSizePrefix": "≥ {{size}}",
+      "customBadge": "Filtrat"
+    },
     "form": {
       "createTitle": "Creează Job de Scanare",
       "editTitle": "Editează Job",
@@ -107,6 +122,25 @@
       "readOnlyShort": "Read-Only",
       "removeFolder": "Elimină folder",
       "browse": "Răsfoiește",
+      "filtersSectionTitle": "Filtre Fișiere",
+      "filtersSectionHint": "Opțional · extensii și dimensiune minimă",
+      "presetsLabel": "Preseturi rapide",
+      "presetAll": "Toate",
+      "presetPhotos": "Doar Poze",
+      "presetPhotosVideo": "Poze & Video",
+      "presetDocuments": "Documente",
+      "includeExtLabel": "Extensii incluse (gol = toate)",
+      "includeExtPlaceholder": "ex: jpg, jpeg, png, mp4",
+      "excludeExtLabel": "Extensii excluse (opțional)",
+      "excludeExtPlaceholder": "ex: tmp, ds_store, thumbs.db",
+      "minSizeLabel": "Dimensiune minimă fișier",
+      "minSizeAll": "0 KB (Toate)",
+      "scheduleSectionTitle": "Programare Automată",
+      "scheduleSectionHint": "Opțional · scanare recurentă în fundal",
+      "scheduleFreqLabel": "Frecvență",
+      "scheduleHourLabel": "Ora locală de rulare",
+      "scheduleHourHint": "Scheduler-ul verifică o dată pe minut și nu pornește dublu în aceeași fereastră.",
+      "lastScheduledRun": "Ultima rulare programată: {{time}}",
       "validationName": "Introdu un nume pentru job.",
       "validationQuarantine": "Introdu calea folderului de carantină.",
       "validationFolders": "Adaugă cel puțin un folder cu o cale validă.",
@@ -231,7 +265,15 @@
     "toastResolved": "Grupul #{{id}} rezolvat: {{count}} fișiere mutate în carantină ({{size}}).",
     "toastIgnored": "Grupul #{{id}} ignorat ({{pairs}} perechi salvate în excepții).",
     "toastApplied": "Auto-Keep aplicat: {{groups}} grupuri rezolvate, {{files}} fișiere în carantină ({{size}}).",
-    "toastNothingToMove": "Niciun fișier eligibil de mutat în carantină."
+    "toastNothingToMove": "Niciun fișier eligibil de mutat în carantină.",
+    "lightbox": {
+      "openPreview": "Previzualizează {{name}}",
+      "loading": "Se încarcă previzualizarea...",
+      "unavailable": "Previzualizarea nu este disponibilă pentru acest fișier.",
+      "statusKeep": "Păstrat / Sursă de Adevăr",
+      "statusQuarantine": "Propunere Carantină",
+      "escHint": "Esc pentru închidere"
+    }
   },
   "quarantine": {
     "title": "Carantină & Undo 1-Click",
@@ -278,7 +320,8 @@
       "scan": "Scanare",
       "quarantine": "Carantină",
       "restore": "Restaurare",
-      "system": "Sistem"
+      "system": "Sistem",
+      "scheduler": "Programator"
     },
     "recentIssuesTooltip": "{{count}} erori / atenționări în jurnal"
   },
@@ -461,9 +504,32 @@
         "summary": "Curăță automat la pornirea serverului și la finalul fiecărui job intrările din activity_logs mai vechi de 7, 30 sau 90 de zile și limitează tabelul la ultimele 10.000 de rânduri. Nu atinge niciodată quarantine_log sau fișierele din carantină.",
         "whenToUse": "Lasă pe 30 de zile implicit, sau alege 90 de zile dacă rulezi audituri periodice rare pe NAS.",
         "impact": "Menține baza de date SQLite mică și rapidă fără niciun impact asupra Undo 1-Click."
+      },
+      {
+        "id": "file-filters",
+        "category": "Filtrare",
+        "title": "Filtre Fișiere per Job (Extensii & Dimensiune Minimă)",
+        "summary": "Filtrează fișierele direct în Stage 1 (Walkdir), înainte de indexare și hashing, folosind liste case-insensitive de extensii incluse/excluse (normalizate fără punct) și prag minim de dimensiune (min_file_size_bytes). Include preseturi 1-click (Toate, Doar Poze, Poze & Video, Documente).",
+        "whenToUse": "Când vrei să deduplici exclusiv biblioteca foto/video sau să ignori fișierele mici (ex: sub 100 KB / 1 MB) și fișierele temporare (.tmp, .ds_store).",
+        "impact": "Accelerează semnificativ scanarea pe arhive mixte și elimină zgomotul din rezultatele de review."
+      },
+      {
+        "id": "job-scheduler",
+        "category": "Automatizare",
+        "title": "Programare Automată (Scheduler Zilnic / Săptămânal / Lunar)",
+        "summary": "Pornește automat scanarea job-ului la ora locală configurată (implicit 03:00), verificând o dată pe minut în fundal. Nu pornește niciodată dublu în aceeași zi/fereastră și sare automat dacă job-ul are deja o scanare activă. Fiecare pornire este înregistrată în Jurnal cu sursa Programator (scheduler).",
+        "whenToUse": "Pentru arhive NAS care primesc constant backup-uri de pe telefon sau PC, astfel încât duplicatele să fie deja indexate dimineața.",
+        "impact": "Zero intervenție manuală; scanarea programată detectează și pregătește grupurile fără a șterge sau muta nimic automat fără aprobarea ta."
       }
     ],
     "matrix": [
+      {
+        "id": "silent-filters-scheduler",
+        "tags": ["Silent", "Filtre Fișiere", "Programare Automată"],
+        "scenario": "Silent + Filtre Poze & Video (≥ 1 MB) + Programare Zilnică la 03:00",
+        "outcome": "La 03:00 ora locală, scheduler-ul pornește scanarea cu 1 worker (Zero-Freeze), ignoră instant în Walkdir fișierele sub 1 MB și fișierele non-media, înregistrează pornirea în Jurnal (Programator) și nu se redeclanșează în aceeași zi.",
+        "recommendation": "Configurația ideală pentru mentenanța nocturnă automată pe NAS (Synology / QNAP / TrueNAS)."
+      },
       {
         "id": "silent-readonly",
         "tags": ["Silent", "Read-Only"],

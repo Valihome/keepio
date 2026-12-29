@@ -3,8 +3,9 @@ pub mod db;
 pub mod error;
 pub mod fs_safe;
 pub mod scanner;
+pub mod scheduler;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use axum::extract::Request;
 use axum::http::header::{
@@ -26,6 +27,7 @@ pub struct AppState {
     pub cpu_cores: usize,
     pub runtime_mode: String,
     pub scan_manager: ScanManager,
+    pub thumbnail_cache_dir: PathBuf,
 }
 
 impl AppState {
@@ -34,13 +36,21 @@ impl AppState {
             .map(|n| n.get())
             .unwrap_or(1);
         let runtime_mode = api::health::detect_runtime_mode();
+        let thumbnail_cache_dir = db.thumbnail_cache_dir();
 
         Self {
             db,
             cpu_cores,
             runtime_mode,
             scan_manager: ScanManager::new(),
+            thumbnail_cache_dir,
         }
+    }
+
+    /// Overrides the on-disk thumbnail cache directory (useful for isolated tests).
+    pub fn with_thumbnail_cache_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.thumbnail_cache_dir = dir.into();
+        self
     }
 }
 
@@ -104,7 +114,7 @@ fn apply_cors_headers(headers: &mut axum::http::HeaderMap, origin: Option<&str>)
     }
     headers.insert(
         ACCESS_CONTROL_ALLOW_METHODS,
-        HeaderValue::from_static("GET, POST, PATCH, DELETE, OPTIONS"),
+        HeaderValue::from_static("GET, POST, PUT, PATCH, DELETE, OPTIONS"),
     );
     headers.insert(
         ACCESS_CONTROL_ALLOW_HEADERS,

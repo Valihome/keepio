@@ -10,7 +10,10 @@ use futures_util::stream::{self, Stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use tokio_stream::wrappers::BroadcastStream;
 
-use crate::db::jobs::{CreateJobInput, Job, JobFolderInput, UpdateJobInput};
+use crate::db::jobs::{
+    normalize_extension_list, normalize_schedule_cron, CreateJobInput, Job, JobFolderInput,
+    UpdateJobInput,
+};
 use crate::error::AppError;
 use crate::scanner::ScanEvent;
 use crate::AppState;
@@ -72,7 +75,7 @@ pub async fn create_job(
     Ok((StatusCode::CREATED, Json(created)))
 }
 
-/// `PATCH /api/v1/jobs/{id}`
+/// `PATCH /api/v1/jobs/{id}` and `PUT /api/v1/jobs/{id}`
 pub async fn patch_job(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -250,6 +253,15 @@ fn validate_create_job(input: &CreateJobInput) -> Result<(), AppError> {
     if let Some(ref mode) = input.scan_mode {
         validate_scan_mode(mode)?;
     }
+    normalize_extension_list(input.include_extensions.as_deref()).map_err(AppError::BadRequest)?;
+    normalize_extension_list(input.exclude_extensions.as_deref()).map_err(AppError::BadRequest)?;
+    if let Some(min_size) = input.min_file_size_bytes {
+        validate_min_file_size(min_size)?;
+    }
+    normalize_schedule_cron(input.schedule_cron.as_deref()).map_err(AppError::BadRequest)?;
+    if let Some(hour) = input.schedule_hour {
+        validate_schedule_hour(hour)?;
+    }
     validate_folders(&input.folders)?;
     Ok(())
 }
@@ -273,8 +285,41 @@ fn validate_update_job(input: &UpdateJobInput) -> Result<(), AppError> {
     if let Some(ref mode) = input.scan_mode {
         validate_scan_mode(mode)?;
     }
+    if let Some(ref raw_inc) = input.include_extensions {
+        normalize_extension_list(raw_inc.as_deref()).map_err(AppError::BadRequest)?;
+    }
+    if let Some(ref raw_exc) = input.exclude_extensions {
+        normalize_extension_list(raw_exc.as_deref()).map_err(AppError::BadRequest)?;
+    }
+    if let Some(min_size) = input.min_file_size_bytes {
+        validate_min_file_size(min_size)?;
+    }
+    if let Some(ref raw_cron) = input.schedule_cron {
+        normalize_schedule_cron(raw_cron.as_deref()).map_err(AppError::BadRequest)?;
+    }
+    if let Some(hour) = input.schedule_hour {
+        validate_schedule_hour(hour)?;
+    }
     if let Some(ref folders) = input.folders {
         validate_folders(folders)?;
+    }
+    Ok(())
+}
+
+fn validate_min_file_size(min_size: i64) -> Result<(), AppError> {
+    if min_size < 0 {
+        return Err(AppError::BadRequest(
+            "Invalid 'min_file_size_bytes': must be 0 or greater".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_schedule_hour(hour: i64) -> Result<(), AppError> {
+    if !(0..=23).contains(&hour) {
+        return Err(AppError::BadRequest(
+            "Invalid 'schedule_hour': must be between 0 and 23".to_string(),
+        ));
     }
     Ok(())
 }

@@ -35,12 +35,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let state = AppState::new(db);
+    let _scheduler_handle = keepio_backend::scheduler::spawn_scheduler(state.clone());
+
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         cpu_cores = state.cpu_cores,
         runtime_mode = %state.runtime_mode,
         bind = %bind_addr,
         browse_root = %browse_root,
+        thumbnail_cache = %state.thumbnail_cache_dir.display(),
         static_dir = static_dir.as_deref().map(|p| p.display().to_string()).as_deref().unwrap_or("disabled"),
         "Starting Keepio backend"
     );

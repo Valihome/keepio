@@ -71,7 +71,9 @@
     "dryRun": "Simulates Auto-Keep across all pending groups without touching disk or DB. Shows exact file count, reclaimable GB, and guarantees 0 files from Read-Only folders.",
     "applyAutoKeep": "Moves all QUARANTINE-recommended exact (SHA-256) duplicates into one quarantine batch, enforcing Read-Only and Zero Overwrite (_1, _2, _3). Fully reversible in 1 click.",
     "ignorePair": "Marks this group as ignored and saves all path pairs into ignored_pairs so future scans never flag them again.",
-    "zeroOverwrite": "Zero Overwrite rule: if a target path (in quarantine or on Restore) already exists, Keepio appends _1, _2, _3 before the extension and never overwrites existing data."
+    "zeroOverwrite": "Zero Overwrite rule: if a target path (in quarantine or on Restore) already exists, Keepio appends _1, _2, _3 before the extension and never overwrites existing data.",
+    "fileFilters": "Filters apply directly during Stage 1 (Walkdir) before hashing: scan only chosen extensions, exclude temporary files, and skip files smaller than the minimum threshold.",
+    "jobSchedule": "Automatically starts this job in the background at your chosen local hour (Daily, Weekly, or Monthly), never running twice in the same window or overlapping an active scan."
   },
   "dashboard": {
     "title": "Dashboard & Jobs",
@@ -91,6 +93,19 @@
     "reviewDuplicates": "Review",
     "viewLog": "View Log",
     "deleteConfirm": "Delete job \"{{name}}\"? No user files on disk will be touched.",
+    "schedule": {
+      "manual": "Manual (Disabled)",
+      "manualShort": "Manual",
+      "daily": "Daily",
+      "weekly": "Weekly",
+      "monthly": "Monthly"
+    },
+    "filters": {
+      "allSummary": "All files",
+      "extensionsCount": "{{count}} ext.",
+      "minSizePrefix": "≥ {{size}}",
+      "customBadge": "Filtered"
+    },
     "form": {
       "createTitle": "Create Scan Job",
       "editTitle": "Edit Job",
@@ -107,6 +122,25 @@
       "readOnlyShort": "Read-Only",
       "removeFolder": "Remove folder",
       "browse": "Browse",
+      "filtersSectionTitle": "File Filters",
+      "filtersSectionHint": "Optional · extensions & minimum file size",
+      "presetsLabel": "Quick presets",
+      "presetAll": "All",
+      "presetPhotos": "Photos Only",
+      "presetPhotosVideo": "Photos & Video",
+      "presetDocuments": "Documents",
+      "includeExtLabel": "Included extensions (empty = all)",
+      "includeExtPlaceholder": "e.g. jpg, jpeg, png, mp4",
+      "excludeExtLabel": "Excluded extensions (optional)",
+      "excludeExtPlaceholder": "e.g. tmp, ds_store, thumbs.db",
+      "minSizeLabel": "Minimum file size",
+      "minSizeAll": "0 KB (All)",
+      "scheduleSectionTitle": "Automatic Schedule",
+      "scheduleSectionHint": "Optional · recurring background scans",
+      "scheduleFreqLabel": "Frequency",
+      "scheduleHourLabel": "Local run hour",
+      "scheduleHourHint": "The background scheduler checks once per minute and never double-triggers within the same window.",
+      "lastScheduledRun": "Last scheduled run: {{time}}",
       "validationName": "Please enter a job name.",
       "validationQuarantine": "Please enter a quarantine folder path.",
       "validationFolders": "Add at least one folder with a valid path.",
@@ -231,7 +265,15 @@
     "toastResolved": "Group #{{id}} resolved: {{count}} files moved to quarantine ({{size}}).",
     "toastIgnored": "Group #{{id}} ignored ({{pairs}} pairs added to exceptions).",
     "toastApplied": "Auto-Keep applied: {{groups}} groups resolved, {{files}} files quarantined ({{size}}).",
-    "toastNothingToMove": "No eligible files to move into quarantine."
+    "toastNothingToMove": "No eligible files to move into quarantine.",
+    "lightbox": {
+      "openPreview": "Preview {{name}}",
+      "loading": "Loading preview...",
+      "unavailable": "Preview is unavailable for this file.",
+      "statusKeep": "Kept / Source of Truth",
+      "statusQuarantine": "Quarantine Proposal",
+      "escHint": "Esc to close"
+    }
   },
   "quarantine": {
     "title": "Quarantine & 1-Click Undo",
@@ -278,7 +320,8 @@
       "scan": "Scan",
       "quarantine": "Quarantine",
       "restore": "Restore",
-      "system": "System"
+      "system": "System",
+      "scheduler": "Scheduler"
     },
     "recentIssuesTooltip": "{{count}} warnings / errors in log"
   },
@@ -461,9 +504,32 @@
         "summary": "Automatically removes activity_logs entries older than 7, 30, or 90 days on server startup and at the end of every job, keeping at most the latest 10,000 rows. Never touches quarantine_log or quarantined files.",
         "whenToUse": "Keep the 30-day default, or pick 90 days for infrequent NAS maintenance cycles.",
         "impact": "Keeps SQLite lean and fast with zero impact on 1-Click Undo history."
+      },
+      {
+        "id": "file-filters",
+        "category": "Filtering",
+        "title": "Per-Job File Filters (Extensions & Minimum Size)",
+        "summary": "Filters files during Stage 1 (Walkdir) before indexing or hashing using case-insensitive include/exclude extension lists (normalized without leading dots) and a minimum byte threshold (min_file_size_bytes). Includes 1-click presets (All, Photos Only, Photos & Video, Documents).",
+        "whenToUse": "When you want to deduplicate only photos/videos or ignore tiny files (e.g. under 100 KB / 1 MB) and temp files (.tmp, .ds_store).",
+        "impact": "Speeds up scans on mixed archives and keeps duplicate review focused on meaningful files."
+      },
+      {
+        "id": "job-scheduler",
+        "category": "Automation",
+        "title": "Automatic Schedule (Daily / Weekly / Monthly)",
+        "summary": "Automatically starts the job at your chosen local hour (default 03:00), checked once per minute in the background. Never triggers twice in the same day/window and skips if the job is already active. Every scheduled run is recorded in the Activity Log under the Scheduler source.",
+        "whenToUse": "For NAS archives that receive continuous phone/PC backups so duplicates are already indexed by morning.",
+        "impact": "Hands-free indexing; scheduled scans only detect and prepare duplicate groups without moving or deleting files automatically."
       }
     ],
     "matrix": [
+      {
+        "id": "silent-filters-scheduler",
+        "tags": ["Silent", "File Filters", "Automatic Schedule"],
+        "scenario": "Silent + Photos & Video Filter (≥ 1 MB) + Daily Schedule at 03:00",
+        "outcome": "At 03:00 local time, the scheduler launches a 1-worker Zero-Freeze scan, skips non-media and sub-1 MB files directly during Walkdir, logs the run under Scheduler, and never double-fires on the same day.",
+        "recommendation": "Ideal hands-free overnight maintenance setup for Synology, QNAP, or TrueNAS photo archives."
+      },
       {
         "id": "silent-readonly",
         "tags": ["Silent", "Read-Only"],

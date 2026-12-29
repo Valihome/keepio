@@ -44,7 +44,7 @@ Pentru a preveni blocarea NAS-ului sau a stației de lucru:
 ## 4. Pipeline-ul de Scanare (4 Etape Progresive)
 
 1. **Indexare & Diff (Incremental):**
-   * Parcurge directoarele ignorând automat excluderile de OS (`@eaDir`, `#recycle`, `.@__thumb`, `.DS_Store`, `Thumbs.db`, `$RECYCLE.BIN`).
+   * Parcurge directoarele ignorând automat excluderile de OS (`@eaDir`, `#recycle`, `.@__thumb`, `.DS_Store`, `Thumbs.db`, `$RECYCLE.BIN`) și aplicând filtrele per job (`include_extensions`, `exclude_extensions` case-insensitive și `min_file_size_bytes`) încă din parcurgerea Walkdir, înainte de indexare și hashing.
    * Compară `(path, size, mtime)` cu SQLite; fișierele nemodificate sunt sărite instant.
 2. **Filtru Rapid pentru Duplicate Exacte:**
    * Grupează fișierele cu `size` identic.
@@ -73,8 +73,9 @@ Pentru a preveni blocarea NAS-ului sau a stației de lucru:
 * `src/main.rs` — inițializare `tracing`, configurare din variabile de mediu (`KEEPIO_BIND_ADDR`, `KEEPIO_DB_PATH`, `KEEPIO_BROWSE_ROOT`, `KEEPIO_STATIC_DIR`), SQLite WAL, migrări, Auto-Pruning la pornire și pornire server HTTP Axum.
 * `src/lib.rs` — asamblare `AppState` (inclusiv `ScanManager`), router `/api/v1`, servire statică SPA prin `tower-http::services::ServeDir` (cu fallback pe `index.html` când `KEEPIO_STATIC_DIR` este setat) și middleware CORS pentru originile locale de dezvoltare (`localhost` / `127.0.0.1` / `tauri://localhost`).
 * `src/db/` — deschidere conexiune SQLite cu `PRAGMA` obligatorii (`WAL`, `NORMAL`, `foreign_keys`, `busy_timeout = 5000`), migrări inițiale și repozitorii pentru setări, `jobs`/`job_folders`, `files`/`duplicate_groups`/`ignored_pairs` și `quarantine_batches`/`quarantine_log`.
-* `src/scanner/` — `ScanManager` (control concurență `silent`/`balanced`/`turbo`, Pause/Resume/Cancel, broadcast SSE), pipeline incremental în 3 etape (Indexare & Diff cu excluderi OS -> `blake3` parțial 64KB+64KB -> `SHA-256` complet) și motorul determinist **Auto-Keep**.
-* `src/api/` — handlere REST pentru `/health`, `/settings`, `/jobs` (+ control scanare & SSE `/events`), `/groups` (+ `/dry-run`, `/resolve`, `/ignore`, `/apply-auto-keep`) și `/quarantine` (+ Restore 1-Click pe lot sau per fișier).
+* `src/scanner/` — `ScanManager` (control concurență `silent`/`balanced`/`turbo`, Pause/Resume/Cancel, broadcast SSE), pipeline incremental în 3 etape (Indexare & Diff cu excluderi OS + filtre per job `FileFilter` -> `blake3` parțial 64KB+64KB -> `SHA-256` complet) și motorul determinist **Auto-Keep**.
+* `src/scheduler/` — background scheduler ușor `tokio::spawn` (verificare o dată pe minut pe ora locală SQLite `'localtime'`) care pornește automat job-urile programate (`daily` / `weekly` / `monthly`) la `schedule_hour` fără porniri duble în aceeași fereastră și fără suprapunere cu run-uri active, logând sursa `scheduler` în `activity_logs` și actualizând `last_scheduled_run_at`.
+* `src/api/` — handlere REST pentru `/health`, `/settings`, `/fs/browse`, `/logs`, `/files/{id}/thumbnail` (pure-Rust `image` + cache pe disc în `thumbnails/` lângă `KEEPIO_DB_PATH`), `/jobs` (+ control scanare & SSE `/events`), `/groups` (+ `/dry-run`, `/resolve`, `/ignore`, `/apply-auto-keep`) și `/quarantine` (+ Restore 1-Click pe lot sau per fișier).
 * `src/fs_safe.rs` — utilitare sigure pentru filesystem: `resolve_unique_path(path)` (Zero Suprascriere `_1`, `_2`, `_3`), `move_file_safe` (`rename` atomic pe același disc sau copy + verificare SHA-256 + remove cross-device), excluderi OS și funcții de hashing streaming.
 
 ---
@@ -83,7 +84,7 @@ Pentru a preveni blocarea NAS-ului sau a stației de lucru:
 * Stack: **React 19 + TypeScript + Vite + Tailwind CSS v4** cu proxy `/api` → backend Rust (`127.0.0.1:8080`, `timeout: 0` pentru SSE).
 * `src/styles/tokens.css` & `src/styles/themes/extra-themes.css` — Design Tokens semantici pentru `light`, `dark`, `system` și teme suplimentare extensibile (`graphite`, `warm-paper`).
 * `src/i18n/` — traduceri JSON separate (`ro.json`, `en.json`), detectare automată din browser și sincronizare cu `GET/PATCH /api/v1/settings`.
-* `src/views/` — ecranele conectate la `/api/v1`: Dashboard & Jobs (cu **Impact Estimator live**), Scanare Live (SSE + Pause/Resume/Cancel), Review Duplicate (paginat, **Keyboard-First** `↑`/`↓`/`Enter`/`I`, Dry-Run, Apply Auto-Keep), Carantină & Undo 1-Click, Meniu Help complet (căutare instantanee, dicționar, Matricea de Combinații) și Setări.
+* `src/views/` — ecranele conectate la `/api/v1`: Dashboard & Jobs (cu **Impact Estimator live**), Scanare Live (SSE + Pause/Resume/Cancel), Review Duplicate (paginat, thumbnails + Lightbox preview, **Keyboard-First** `↑`/`↓`/`Enter`/`I`, Dry-Run, Apply Auto-Keep), Carantină & Undo 1-Click, Jurnal de Activitate, Meniu Help complet (căutare instantanee, dicționar, Matricea de Combinații) și Setări.
 * Detalii complete despre sistemul de teme și Help în `docs/03-UI-AND-HELP.md`.
 
 ---

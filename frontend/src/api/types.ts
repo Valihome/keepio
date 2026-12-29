@@ -1,5 +1,6 @@
 export type ThrottleProfile = 'silent' | 'balanced' | 'turbo';
 export type ScanMode = 'exact' | 'media';
+export type ScheduleCron = 'daily' | 'weekly' | 'monthly';
 export type JobStatus = 'idle' | 'running' | 'paused' | 'completed' | 'cancelled' | 'failed';
 export type GroupStatus = 'pending' | 'resolved' | 'ignored';
 export type QuarantineStatus = 'quarantined' | 'restored' | 'purged';
@@ -59,6 +60,12 @@ export interface Job {
   status: JobStatus;
   last_run_at: number | null;
   created_at: number;
+  include_extensions: string | null;
+  exclude_extensions: string | null;
+  min_file_size_bytes: number;
+  schedule_cron: ScheduleCron | null;
+  schedule_hour: number;
+  last_scheduled_run_at: string | null;
   folders: JobFolder[];
 }
 
@@ -68,6 +75,11 @@ export interface CreateJobInput {
   scan_mode?: ScanMode;
   quarantine_dir: string;
   folders: JobFolderInput[];
+  include_extensions?: string | null;
+  exclude_extensions?: string | null;
+  min_file_size_bytes?: number;
+  schedule_cron?: ScheduleCron | null;
+  schedule_hour?: number;
 }
 
 export interface UpdateJobInput {
@@ -76,6 +88,11 @@ export interface UpdateJobInput {
   scan_mode?: ScanMode;
   quarantine_dir?: string;
   folders?: JobFolderInput[];
+  include_extensions?: string | null;
+  exclude_extensions?: string | null;
+  min_file_size_bytes?: number;
+  schedule_cron?: ScheduleCron | null;
+  schedule_hour?: number;
 }
 
 export interface ScanEvent {
@@ -230,7 +247,7 @@ export interface RestoreBatchResponse {
 }
 
 export type ActivityLogLevel = 'info' | 'success' | 'warn' | 'error';
-export type ActivityLogCategory = 'scan' | 'quarantine' | 'restore' | 'system';
+export type ActivityLogCategory = 'scan' | 'quarantine' | 'restore' | 'system' | 'scheduler';
 
 export interface ActivityLog {
   id: number;

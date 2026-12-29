@@ -13,12 +13,15 @@ import { api } from '../api/client';
 import type {
   DryRunResponse,
   DuplicateGroupView,
+  DuplicateItemView,
   Job,
   PaginatedDuplicateGroups,
 } from '../api/types';
 import { useI18n } from '../i18n/I18nProvider';
 import { formatBytes, formatTimestamp, getDirName, getFileName } from '../utils/format';
+import { FileThumbnail } from '../components/FileThumbnail';
 import { HelpTooltip } from '../components/HelpTooltip';
+import { ImageLightboxModal } from '../components/ImageLightboxModal';
 import { StatusBadge } from '../components/StatusBadge';
 
 interface ReviewViewProps {
@@ -55,6 +58,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
   const [busyGroupId, setBusyGroupId] = useState<number | null>(null);
   const [dryRunLoading, setDryRunLoading] = useState(false);
   const [dryRunResult, setDryRunResult] = useState<DryRunResponse | null>(null);
+  const [lightboxItem, setLightboxItem] = useState<DuplicateItemView | null>(null);
   const [applyingBulk, setApplyingBulk] = useState(false);
 
   const cardRefs = useRef<Map<number, HTMLElement>>(new Map());
@@ -194,6 +198,10 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
   // Keyboard-First Review: ↑/↓ navigate groups, I Ignore, Enter Resolve
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (lightboxItem) {
+        return;
+      }
+
       if (dryRunResult) {
         if (event.key === 'Escape') setDryRunResult(null);
         return;
@@ -250,7 +258,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [dryRunResult, groups, selectedIndex, handleIgnoreGroup, handleResolveGroup]);
+  }, [dryRunResult, lightboxItem, groups, selectedIndex, handleIgnoreGroup, handleResolveGroup]);
 
   if (!activeJob) {
     return (
@@ -502,45 +510,52 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                   {group.items.map((item) => (
                     <div
                       key={item.id}
-                      className="flex flex-col gap-2 px-5 py-3 sm:flex-row sm:items-center sm:justify-between"
+                      className="flex flex-col gap-3 px-5 py-3 sm:flex-row sm:items-center sm:justify-between"
                     >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <StatusBadge status={item.recommendation} />
-                          <span
-                            className="truncate text-sm font-medium"
-                            style={{ color: 'var(--text-primary)' }}
-                          >
-                            {getFileName(item.path)}
-                          </span>
-                          {item.is_read_only && (
+                      <div className="flex min-w-0 flex-1 items-center gap-3.5">
+                        <FileThumbnail
+                          fileId={item.file_id}
+                          filePath={item.path}
+                          onPreview={() => setLightboxItem(item)}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <StatusBadge status={item.recommendation} />
                             <span
-                              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
+                              className="truncate text-sm font-medium"
+                              style={{ color: 'var(--text-primary)' }}
+                            >
+                              {getFileName(item.path)}
+                            </span>
+                            {item.is_read_only && (
+                              <span
+                                className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
+                                style={{
+                                  backgroundColor: 'var(--status-success-soft)',
+                                  color: 'var(--status-success)',
+                                }}
+                              >
+                                <Shield className="h-3 w-3" />
+                                {t('review.readOnlyBadge')}
+                              </span>
+                            )}
+                            <span
+                              className="rounded px-1.5 py-0.5 text-[11px]"
                               style={{
-                                backgroundColor: 'var(--status-success-soft)',
-                                color: 'var(--status-success)',
+                                backgroundColor: 'var(--bg-subtle)',
+                                color: 'var(--text-secondary)',
                               }}
                             >
-                              <Shield className="h-3 w-3" />
-                              {t('review.readOnlyBadge')}
+                              {t('review.priorityBadge', { priority: item.priority })}
                             </span>
-                          )}
-                          <span
-                            className="rounded px-1.5 py-0.5 text-[11px]"
-                            style={{
-                              backgroundColor: 'var(--bg-subtle)',
-                              color: 'var(--text-secondary)',
-                            }}
+                          </div>
+                          <div
+                            className="mt-1 truncate font-mono text-xs"
+                            style={{ color: 'var(--text-secondary)' }}
+                            title={item.path}
                           >
-                            {t('review.priorityBadge', { priority: item.priority })}
-                          </span>
-                        </div>
-                        <div
-                          className="mt-1 truncate font-mono text-xs"
-                          style={{ color: 'var(--text-secondary)' }}
-                          title={item.path}
-                        >
-                          {getDirName(item.path) || item.path}
+                            {getDirName(item.path) || item.path}
+                          </div>
                         </div>
                       </div>
 
@@ -750,6 +765,8 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
           </div>
         </div>
       )}
+      {/* Image Lightbox Modal */}
+      <ImageLightboxModal item={lightboxItem} onClose={() => setLightboxItem(null)} />
     </div>
   );
 };

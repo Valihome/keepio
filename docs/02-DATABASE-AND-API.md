@@ -27,14 +27,20 @@ CREATE TABLE settings (
 ### 2.2. Profile / Job-uri de Scanare (`jobs` și `job_folders`)
 ```sql
 CREATE TABLE jobs (
-    id                 TEXT PRIMARY KEY,              -- UUID v4
-    name               TEXT NOT NULL,
-    throttle_profile   TEXT NOT NULL DEFAULT 'silent', -- 'silent' | 'balanced' | 'turbo'
-    scan_mode          TEXT NOT NULL DEFAULT 'exact',  -- Faza 1: 'exact'; Faza 2: 'media'
-    quarantine_dir     TEXT NOT NULL,
-    status             TEXT NOT NULL DEFAULT 'idle',   -- 'idle' | 'running' | 'paused' | 'completed' | 'cancelled' | 'failed'
-    last_run_at        INTEGER,
-    created_at         INTEGER NOT NULL
+    id                    TEXT PRIMARY KEY,              -- UUID v4
+    name                  TEXT NOT NULL,
+    throttle_profile      TEXT NOT NULL DEFAULT 'silent', -- 'silent' | 'balanced' | 'turbo'
+    scan_mode             TEXT NOT NULL DEFAULT 'exact',  -- Faza 1: 'exact'; Faza 2: 'media'
+    quarantine_dir        TEXT NOT NULL,
+    status                TEXT NOT NULL DEFAULT 'idle',   -- 'idle' | 'running' | 'paused' | 'completed' | 'cancelled' | 'failed'
+    last_run_at           INTEGER,
+    created_at            INTEGER NOT NULL,
+    include_extensions    TEXT,                           -- v3: listă normalizată separată prin virgulă (ex: 'jpg,jpeg,png,mp4'); NULL = toate
+    exclude_extensions    TEXT,                           -- v3: excluderi case-insensitive (ex: 'tmp,ds_store,thumbs.db')
+    min_file_size_bytes   INTEGER NOT NULL DEFAULT 0,     -- v3: ignoră fișierele sub X octeți în Stage 1 (Walkdir)
+    schedule_cron         TEXT,                           -- v3: 'daily' | 'weekly' | 'monthly' | NULL (manual)
+    schedule_hour         INTEGER NOT NULL DEFAULT 3,     -- v3: ora locală de rulare (0..=23)
+    last_scheduled_run_at TEXT                            -- v3: ISO 8601 al ultimei porniri din scheduler
 );
 
 CREATE TABLE job_folders (
@@ -137,7 +143,7 @@ CREATE TABLE activity_logs (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     job_id     TEXT REFERENCES jobs(id) ON DELETE SET NULL,
     level      TEXT NOT NULL,                         -- 'info' | 'success' | 'warn' | 'error'
-    category   TEXT NOT NULL,                         -- 'scan' | 'quarantine' | 'restore' | 'system'
+    category   TEXT NOT NULL,                         -- 'scan' | 'quarantine' | 'restore' | 'system' | 'scheduler'
     message    TEXT NOT NULL,                         -- Mesaj clar pe înțelesul utilizatorului
     details    TEXT,                                  -- Detalii opționale: cale fișier, batch_id, eroare tehnică
     created_at INTEGER NOT NULL                       -- Unix timestamp (secunde)
@@ -163,7 +169,7 @@ Prefix comun: `/api/v1`
 | :--- | :--- | :--- |
 | `GET` | `/api/v1/health` | Status server (`"ok"`), versiune Keepio (`"0.1.0"`), număr nuclee CPU (`cpu_cores`) și mod de rulare (`"docker"` / `"desktop"`). |
 | `GET` | `/api/v1/fs/browse?path=<optional>` | Navigare sigură exclusiv pe directoare (pentru **Folder Picker**). Fără `path`: pe Windows listează partițiile/discurile disponibile (`C:\`, `D:\`, ...); pe Linux/macOS listează `/` (sau directorul definit în variabila de mediu `KEEPIO_BROWSE_ROOT`, util în Docker/NAS). Cu `path`: validează existența directorului (`404`/`400`), returnează `{ "current_path", "parent_path", "entries": [{ "name", "path" }] }` sortat alfabetic, ignorând fișierele și folderele fără permisiuni. |
-| `GET` | `/api/v1/logs` | Listează **Jurnalul de Activitate** paginat (`?page=1&limit=50`), ordonat descrescător după `created_at` și `id`, cu filtre opționale `level` (`info`, `success`, `warn`, `error`, sau listă separată prin virgulă ex: `warn,error`), `job_id` și `category` (`scan`, `quarantine`, `restore`, `system`). Include contoare globale `warn_count` și `error_count` pentru badge-ul din UI. |
+| `GET` | `/api/v1/logs` | Listează **Jurnalul de Activitate** paginat (`?page=1&limit=50`), ordonat descrescător după `created_at` și `id`, cu filtre opționale `level` (`info`, `success`, `warn`, `error`, sau listă separată prin virgulă ex: `warn,error`), `job_id` și `category` (`scan`, `quarantine`, `restore`, `system`, `scheduler`). Include contoare globale `warn_count` și `error_count` pentru badge-ul din UI. |
 | `DELETE` | `/api/v1/logs` | Golește istoricul de loguri (`?job_id=...` opțional) și returnează `{ "deleted": <count> }`. |
 | `GET` | `/api/v1/settings` | Returnează setările curente (default: `theme: "system"`, `language: "ro"`, `throttle_profile: "silent"`, `log_retention_days: 30`). |
 | `PATCH` | `/api/v1/settings` | Actualizează parțial setările validate (`theme`, `language`, `throttle_profile`, `log_retention_days` în intervalul `1..=3650`, opțiuni UI `7 / 30 / 90`) în SQLite și returnează configurația rezultată. |
@@ -172,9 +178,9 @@ Prefix comun: `/api/v1`
 | Metodă | Endpoint | Descriere |
 | :--- | :--- | :--- |
 | `GET` | `/api/v1/jobs` | Listează toate profilurile/job-urile salvate (`{ "jobs": [...] }`). |
-| `POST` | `/api/v1/jobs` | Creează un job nou (nume, foldere + priorități + `is_read_only`, profil throttle, `quarantine_dir`). |
-| `GET` | `/api/v1/jobs/{id}` | Returnează detaliile unui job și folderele asociate. |
-| `PATCH` | `/api/v1/jobs/{id}` | Modifică configurația unui job existent (blocat cu `409` dacă job-ul rulează sau e în pauză). |
+| `POST` | `/api/v1/jobs` | Creează un job nou (nume, foldere + priorități + `is_read_only`, profil throttle, `quarantine_dir`, filtre opționale `include_extensions`, `exclude_extensions`, `min_file_size_bytes` și programare `schedule_cron` + `schedule_hour`). Normalizare automată a extensiilor (fără `.` la început, lowercase, deduplicate) și validare strictă (`schedule_cron` ∈ `daily\|weekly\|monthly\|null`, `schedule_hour` ∈ `0..=23`, `min_file_size_bytes >= 0`). |
+| `GET` | `/api/v1/jobs/{id}` | Returnează detaliile unui job (inclusiv filtrele și programarea) și folderele asociate. |
+| `PUT` / `PATCH` | `/api/v1/jobs/{id}` | Modifică configurația unui job existent (acceptă aceleași câmpuri de filtrare și programare, cu golire explicită prin `null` sau `""`; blocat cu `409` dacă job-ul rulează sau e în pauză). |
 | `DELETE` | `/api/v1/jobs/{id}` | Șterge job-ul (fără a atinge fișierele utilizatorului; blocat cu `409` dacă e activ). |
 | `POST` | `/api/v1/jobs/{id}/start` | Pornește scanarea incrementală asincronă (`202 Accepted`). |
 | `POST` | `/api/v1/jobs/{id}/pause` | Pune pauză curată (`status = "paused"`). |
@@ -182,9 +188,10 @@ Prefix comun: `/api/v1`
 | `POST` | `/api/v1/jobs/{id}/cancel` | Oprește scanarea curentă (`status = "cancelled"`). |
 | `GET` | `/api/v1/jobs/{id}/events` | **SSE:** Stream live (`event: scan_progress`) cu `status`, `stage` (`indexing`, `partial_hashing`, `full_hashing`, `auto_keep`, `completed`, `paused`, `cancelled`, `failed`), `files_scanned`, `files_unchanged`, `files_processed`, `files_total`, `errors_skipped`, `groups_found`. |
 
-### 3.3. Review Duplicate & Mod Dry-Run
+### 3.3. Review Duplicate, Preview Vizual & Mod Dry-Run
 | Metodă | Endpoint | Descriere |
 | :--- | :--- | :--- |
+| `GET` | `/api/v1/files/{id}/thumbnail` | Returnează thumbnail/preview JPEG generat în Rust pur (`image`: JPG, PNG, WebP, GIF, BMP) pentru fișierul cu `id` din tabela `files`. Parametru opțional `?size=thumb\|preview` (`thumb` = implicit, max `256px`; `preview` = max `1280px`; altfel `400`). **Anti Path Traversal:** calea este citită exclusiv din SQLite după `id` (`404` dacă ID-ul sau fișierul nu există). Decodarea/redimensionarea rulează non-blocking în `spawn_blocking`, cu cache determinist pe disc în folderul `thumbnails/` lângă `KEEPIO_DB_PATH` (`id` + `mtime` + hash + `size`) și headere `Cache-Control: public, max-age=86400`, `X-Keepio-Cache: HIT\|MISS`. Pentru fișiere non-imagine sau corupte returnează curat `415 Unsupported Media Type` (fără `500` și fără panic). |
 | `GET` | `/api/v1/jobs/{id}/groups` | Grupuri de duplicate **paginat** (`?page=1&limit=25&status=pending\|resolved\|ignored\|all&sort=size_desc\|size_asc\|count_desc`). |
 | `POST` | `/api/v1/jobs/{id}/dry-run` | Simulează Auto-Keep pe grupurile `pending` fără a atinge discul și returnează rezumatul (`groups_affected`, `files_to_quarantine`, `files_to_keep`, `reclaimable_bytes`, `reclaimable_gb`, `actions`). |
 | `POST` | `/api/v1/groups/{group_id}/resolve` | Mută în carantină fișierele selectate (`{ "quarantine_file_ids": [...] }` opțional; implicit cele recomandate `QUARANTINE`). Refuză cu `400` mutarea fișierelor din foldere Read-Only sau golirea completă a unui grup. |

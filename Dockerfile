@@ -49,7 +49,7 @@ FROM debian:bookworm-slim AS runtime
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl gosu tzdata \
     && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /app/static /data /mnt
+    && mkdir -p /app/static /data /data/thumbnails /mnt
 
 COPY --from=backend-builder /build/backend/target/release/keepio-backend /usr/local/bin/keepio
 COPY --from=frontend-builder /build/frontend/dist /app/static

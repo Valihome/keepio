@@ -85,7 +85,7 @@ export const api = {
     }),
   updateJob: (id: string, input: UpdateJobInput) =>
     request<Job>(`/jobs/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
+      method: 'PUT',
       body: JSON.stringify(input),
     }),
   deleteJob: (id: string) =>
@@ -110,7 +110,9 @@ export const api = {
     }),
   getJobEventsUrl: (id: string) => `${API_BASE}/jobs/${encodeURIComponent(id)}/events`,
 
-  // Duplicate Review & Dry-Run
+  // Duplicate Review, Thumbnails & Dry-Run
+  getFileThumbnailUrl: (fileId: number, size: 'thumb' | 'preview' = 'thumb') =>
+    `${API_BASE}/files/${fileId}/thumbnail?size=${size}`,
   listJobGroups: (
     jobId: string,
     params: {

@@ -13,6 +13,15 @@ pub enum FileUpsertOutcome {
 }
 
 #[derive(Debug, Clone)]
+pub struct FileLookupRecord {
+    pub id: i64,
+    pub path: String,
+    pub mtime: i64,
+    pub full_hash: Option<String>,
+    pub status: String,
+}
+
+#[derive(Debug, Clone)]
 pub struct CandidateFile {
     pub id: i64,
     pub path: String,
@@ -82,6 +91,27 @@ pub struct PaginatedDuplicateGroups {
 }
 
 impl Database {
+    /// Looks up a single indexed file strictly by its numeric SQLite `id`.
+    /// Used by thumbnail generation to prevent path traversal from untrusted query inputs.
+    pub fn get_file_by_id(&self, file_id: i64) -> Result<Option<FileLookupRecord>, rusqlite::Error> {
+        self.with_conn(|conn| {
+            conn.query_row(
+                "SELECT id, path, mtime, full_hash, status FROM files WHERE id = ?1",
+                params![file_id],
+                |row| {
+                    Ok(FileLookupRecord {
+                        id: row.get(0)?,
+                        path: row.get(1)?,
+                        mtime: row.get(2)?,
+                        full_hash: row.get(3)?,
+                        status: row.get(4)?,
+                    })
+                },
+            )
+            .optional()
+        })
+    }
+
     /// Incremental index diff: compares `(path, size, mtime)` with `files`.
     /// Unchanged `ok` rows preserve existing `partial_hash` and `full_hash`.
     pub fn upsert_indexed_file(

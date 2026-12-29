@@ -1,3 +1,4 @@
+pub mod files;
 pub mod fs_browse;
 pub mod groups;
 pub mod health;
@@ -29,6 +30,7 @@ pub fn router() -> Router<AppState> {
             "/jobs/{id}",
             get(jobs::get_job)
                 .patch(jobs::patch_job)
+                .put(jobs::patch_job)
                 .delete(jobs::delete_job),
         )
         .route("/jobs/{id}/start", post(jobs::start_job))
@@ -37,6 +39,7 @@ pub fn router() -> Router<AppState> {
         .route("/jobs/{id}/cancel", post(jobs::cancel_job))
         .route("/jobs/{id}/events", get(jobs::job_events))
         // Duplicate Review, Dry-Run & Auto-Keep Execution
+        .route("/files/{id}/thumbnail", get(files::get_file_thumbnail))
         .route("/jobs/{id}/groups", get(groups::list_job_groups))
         .route("/jobs/{id}/dry-run", post(groups::dry_run_job))
         .route("/jobs/{id}/apply-auto-keep", post(groups::apply_auto_keep))

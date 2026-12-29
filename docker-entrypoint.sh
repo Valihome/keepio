@@ -4,7 +4,7 @@ set -eu
 PUID="${PUID:-1000}"
 PGID="${PGID:-1000}"
 
-mkdir -p /data /mnt
+mkdir -p /data /data/thumbnails /mnt
 
 # If started as root, map to PUID:PGID and drop privileges via gosu.
 # Only /data ownership is adjusted; mounted media volumes under /mnt are never chowned.

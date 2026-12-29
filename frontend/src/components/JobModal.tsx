@@ -1,7 +1,24 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertCircle, FolderOpen, FolderPlus, Shield, Trash2, X } from 'lucide-react';
-import type { CreateJobInput, Job, JobFolderInput, ThrottleProfile } from '../api/types';
+import {
+  AlertCircle,
+  ChevronDown,
+  Clock,
+  FolderOpen,
+  FolderPlus,
+  Shield,
+  SlidersHorizontal,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type {
+  CreateJobInput,
+  Job,
+  JobFolderInput,
+  ScheduleCron,
+  ThrottleProfile,
+} from '../api/types';
 import { useI18n } from '../i18n/I18nProvider';
+import { formatBytes } from '../utils/format';
 import { FolderPickerModal } from './FolderPickerModal';
 import { HelpTooltip } from './HelpTooltip';
 import { ImpactEstimator } from './ImpactEstimator';
@@ -33,6 +50,54 @@ interface FormFieldErrors {
 
 const EMPTY_FIELD_ERRORS: FormFieldErrors = { folders: {} };
 
+const EXTENSION_PRESETS: { id: 'all' | 'photos' | 'photosVideo' | 'documents'; labelKey: string; value: string }[] = [
+  { id: 'all', labelKey: 'dashboard.form.presetAll', value: '' },
+  {
+    id: 'photos',
+    labelKey: 'dashboard.form.presetPhotos',
+    value: 'jpg,jpeg,png,heic,webp,raw,cr2,nef,arw,dng,gif,bmp,tiff',
+  },
+  {
+    id: 'photosVideo',
+    labelKey: 'dashboard.form.presetPhotosVideo',
+    value: 'jpg,jpeg,png,heic,webp,raw,cr2,nef,arw,dng,mp4,mov,mkv,avi,webm,m4v',
+  },
+  {
+    id: 'documents',
+    labelKey: 'dashboard.form.presetDocuments',
+    value: 'pdf,doc,docx,xls,xlsx,ppt,pptx,txt,md,csv,rtf,odt',
+  },
+];
+
+const MIN_SIZE_PRESETS: { bytes: number; label: string }[] = [
+  { bytes: 0, label: '0 KB' },
+  { bytes: 100 * 1024, label: '100 KB' },
+  { bytes: 1024 * 1024, label: '1 MB' },
+  { bytes: 10 * 1024 * 1024, label: '10 MB' },
+  { bytes: 100 * 1024 * 1024, label: '100 MB' },
+];
+
+const SCHEDULE_OPTIONS: { value: ScheduleCron | null; labelKey: string }[] = [
+  { value: null, labelKey: 'dashboard.schedule.manual' },
+  { value: 'daily', labelKey: 'dashboard.schedule.daily' },
+  { value: 'weekly', labelKey: 'dashboard.schedule.weekly' },
+  { value: 'monthly', labelKey: 'dashboard.schedule.monthly' },
+];
+
+const HOURS_24 = Array.from({ length: 24 }, (_, h) => h);
+
+function formatHour(hour: number): string {
+  return `${String(Math.max(0, Math.min(23, hour))).padStart(2, '0')}:00`;
+}
+
+function normalizeExtForCompare(raw: string): string {
+  return raw
+    .split(',')
+    .map((part) => part.trim().replace(/^\.+/, '').toLowerCase())
+    .filter(Boolean)
+    .join(',');
+}
+
 function makeFolderDraft(idx: number): FolderDraft {
   return {
     key: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
@@ -57,6 +122,13 @@ export const JobModal: React.FC<JobModalProps> = ({
   const [quarantineDir, setQuarantineDir] = useState('');
   const [profile, setProfile] = useState<ThrottleProfile>(defaultProfile);
   const [folders, setFolders] = useState<FolderDraft[]>([makeFolderDraft(0), makeFolderDraft(1)]);
+  const [includeExtensions, setIncludeExtensions] = useState('');
+  const [excludeExtensions, setExcludeExtensions] = useState('');
+  const [minFileSizeBytes, setMinFileSizeBytes] = useState<number>(0);
+  const [scheduleCron, setScheduleCron] = useState<ScheduleCron | null>(null);
+  const [scheduleHour, setScheduleHour] = useState<number>(3);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FormFieldErrors>(EMPTY_FIELD_ERRORS);
   const [pickerTarget, setPickerTarget] = useState<
@@ -88,11 +160,30 @@ export const JobModal: React.FC<JobModalProps> = ({
             }))
           : [makeFolderDraft(0)],
       );
+      const inc = editingJob.include_extensions ?? '';
+      const exc = editingJob.exclude_extensions ?? '';
+      const minBytes = editingJob.min_file_size_bytes ?? 0;
+      const cron = editingJob.schedule_cron ?? null;
+      const hour = editingJob.schedule_hour ?? 3;
+      setIncludeExtensions(inc);
+      setExcludeExtensions(exc);
+      setMinFileSizeBytes(minBytes);
+      setScheduleCron(cron);
+      setScheduleHour(hour);
+      setFiltersOpen(Boolean(inc || exc || minBytes > 0));
+      setScheduleOpen(Boolean(cron));
     } else {
       setName('');
       setQuarantineDir('');
       setProfile(defaultProfile);
       setFolders([makeFolderDraft(0), makeFolderDraft(1)]);
+      setIncludeExtensions('');
+      setExcludeExtensions('');
+      setMinFileSizeBytes(0);
+      setScheduleCron(null);
+      setScheduleHour(3);
+      setFiltersOpen(false);
+      setScheduleOpen(false);
     }
   }, [open, editingJob, defaultProfile]);
 
@@ -214,6 +305,11 @@ export const JobModal: React.FC<JobModalProps> = ({
           throttle_profile: profile,
           scan_mode: 'exact',
           folders: cleanedFolders,
+          include_extensions: includeExtensions.trim() || null,
+          exclude_extensions: excludeExtensions.trim() || null,
+          min_file_size_bytes: Math.max(0, Math.round(minFileSizeBytes)),
+          schedule_cron: scheduleCron,
+          schedule_hour: scheduleHour,
         },
         editingJob?.id,
       );
@@ -225,6 +321,35 @@ export const JobModal: React.FC<JobModalProps> = ({
   };
 
   const profileOptions: ThrottleProfile[] = ['silent', 'balanced', 'turbo'];
+  const normalizedCurrentInc = normalizeExtForCompare(includeExtensions);
+  const activePreset = EXTENSION_PRESETS.find(
+    (preset) => normalizeExtForCompare(preset.value) === normalizedCurrentInc,
+  );
+  const incExtCount = normalizedCurrentInc ? normalizedCurrentInc.split(',').length : 0;
+  const hasCustomMinSize = !MIN_SIZE_PRESETS.some((p) => p.bytes === minFileSizeBytes);
+
+  const filterSummaryParts: string[] = [];
+  if (activePreset && activePreset.id !== 'all') {
+    filterSummaryParts.push(t(activePreset.labelKey));
+  } else if (incExtCount > 0) {
+    filterSummaryParts.push(t('dashboard.filters.extensionsCount', { count: incExtCount }));
+  }
+  if (minFileSizeBytes > 0) {
+    filterSummaryParts.push(
+      t('dashboard.filters.minSizePrefix', { size: formatBytes(minFileSizeBytes) }),
+    );
+  }
+  if (excludeExtensions.trim().length > 0 && filterSummaryParts.length === 0) {
+    filterSummaryParts.push(t('dashboard.filters.customBadge'));
+  }
+  const filterSummaryText =
+    filterSummaryParts.length > 0
+      ? filterSummaryParts.join(' · ')
+      : t('dashboard.filters.allSummary');
+
+  const scheduleSummaryText = scheduleCron
+    ? `${t(`dashboard.schedule.${scheduleCron}`)} · ${formatHour(scheduleHour)}`
+    : t('dashboard.schedule.manualShort');
 
   return (
     <div
@@ -574,6 +699,334 @@ export const JobModal: React.FC<JobModalProps> = ({
                 );
               })}
             </div>
+          </div>
+
+          {/* Collapsible Section 1: File Filters */}
+          <div
+            className="overflow-hidden rounded-xl border"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
+            <div className="flex items-center justify-between gap-2 px-4 py-3">
+              <button
+                type="button"
+                onClick={() => setFiltersOpen((prev) => !prev)}
+                aria-expanded={filtersOpen}
+                className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+              >
+                <SlidersHorizontal
+                  className="h-4 w-4 shrink-0"
+                  style={{ color: 'var(--accent-primary)' }}
+                />
+                <div className="min-w-0">
+                  <div
+                    className="text-sm font-medium leading-tight"
+                    style={{ color: 'var(--text-primary)' }}
+                  >
+                    {t('dashboard.form.filtersSectionTitle')}
+                  </div>
+                  <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                    {t('dashboard.form.filtersSectionHint')}
+                  </div>
+                </div>
+              </button>
+
+              <div className="flex shrink-0 items-center gap-2">
+                <HelpTooltip
+                  text={t('tooltips.fileFilters')}
+                  helpTopicId="file-filters"
+                  onOpenHelp={onOpenHelp}
+                />
+                <button
+                  type="button"
+                  onClick={() => setFiltersOpen((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium"
+                  style={{
+                    backgroundColor:
+                      filterSummaryParts.length > 0
+                        ? 'var(--accent-primary-soft)'
+                        : 'var(--bg-subtle)',
+                    color:
+                      filterSummaryParts.length > 0
+                        ? 'var(--accent-primary)'
+                        : 'var(--text-secondary)',
+                  }}
+                >
+                  <span>{filterSummaryText}</span>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 transition-transform duration-200 ${
+                      filtersOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+              </div>
+            </div>
+
+            {filtersOpen && (
+              <div
+                className="space-y-4 px-4 py-4"
+                style={{
+                  borderTop: '1px solid var(--border-subtle)',
+                  backgroundColor: 'var(--bg-canvas)',
+                }}
+              >
+                {/* 1-click presets */}
+                <div>
+                  <span
+                    className="mb-2 block text-xs font-medium"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    {t('dashboard.form.presetsLabel')}
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    {EXTENSION_PRESETS.map((preset) => {
+                      const isActive = activePreset?.id === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => setIncludeExtensions(preset.value)}
+                          className="rounded-full border px-3 py-1 text-xs font-medium transition-all"
+                          style={{
+                            backgroundColor: isActive
+                              ? 'var(--accent-primary-soft)'
+                              : 'var(--bg-surface)',
+                            borderColor: isActive
+                              ? 'var(--accent-primary)'
+                              : 'var(--border-subtle)',
+                            color: isActive ? 'var(--accent-primary)' : 'var(--text-primary)',
+                          }}
+                        >
+                          {t(preset.labelKey)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Include & Exclude extensions */}
+                <div className="grid gap-3.5 sm:grid-cols-2">
+                  <div>
+                    <label
+                      className="mb-1.5 block text-xs font-medium"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      {t('dashboard.form.includeExtLabel')}
+                    </label>
+                    <input
+                      type="text"
+                      value={includeExtensions}
+                      onChange={(e) => setIncludeExtensions(e.target.value)}
+                      placeholder={t('dashboard.form.includeExtPlaceholder')}
+                      className="input-field w-full px-3 py-1.5 font-mono text-xs"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      className="mb-1.5 block text-xs font-medium"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      {t('dashboard.form.excludeExtLabel')}
+                    </label>
+                    <input
+                      type="text"
+                      value={excludeExtensions}
+                      onChange={(e) => setExcludeExtensions(e.target.value)}
+                      placeholder={t('dashboard.form.excludeExtPlaceholder')}
+                      className="input-field w-full px-3 py-1.5 font-mono text-xs"
+                    />
+                  </div>
+                </div>
+
+                {/* Minimum file size selector */}
+                <div>
+                  <label
+                    className="mb-2 block text-xs font-medium"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    {t('dashboard.form.minSizeLabel')}
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    {MIN_SIZE_PRESETS.map((opt) => {
+                      const active = minFileSizeBytes === opt.bytes;
+                      return (
+                        <button
+                          key={opt.bytes}
+                          type="button"
+                          onClick={() => setMinFileSizeBytes(opt.bytes)}
+                          className="rounded-lg border px-3 py-1.5 text-xs font-medium transition-all"
+                          style={{
+                            backgroundColor: active
+                              ? 'var(--accent-primary-soft)'
+                              : 'var(--bg-surface)',
+                            borderColor: active ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                            color: active ? 'var(--accent-primary)' : 'var(--text-primary)',
+                          }}
+                        >
+                          {opt.bytes === 0 ? t('dashboard.form.minSizeAll') : opt.label}
+                        </button>
+                      );
+                    })}
+                    {hasCustomMinSize && (
+                      <span
+                        className="inline-flex items-center rounded-lg border px-3 py-1.5 text-xs font-medium"
+                        style={{
+                          backgroundColor: 'var(--accent-primary-soft)',
+                          borderColor: 'var(--accent-primary)',
+                          color: 'var(--accent-primary)',
+                        }}
+                      >
+                        {formatBytes(minFileSizeBytes)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Collapsible Section 2: Automatic Schedule */}
+          <div
+            className="overflow-hidden rounded-xl border"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
+            <div className="flex items-center justify-between gap-2 px-4 py-3">
+              <button
+                type="button"
+                onClick={() => setScheduleOpen((prev) => !prev)}
+                aria-expanded={scheduleOpen}
+                className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+              >
+                <Clock
+                  className="h-4 w-4 shrink-0"
+                  style={{ color: 'var(--accent-primary)' }}
+                />
+                <div className="min-w-0">
+                  <div
+                    className="text-sm font-medium leading-tight"
+                    style={{ color: 'var(--text-primary)' }}
+                  >
+                    {t('dashboard.form.scheduleSectionTitle')}
+                  </div>
+                  <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                    {t('dashboard.form.scheduleSectionHint')}
+                  </div>
+                </div>
+              </button>
+
+              <div className="flex shrink-0 items-center gap-2">
+                <HelpTooltip
+                  text={t('tooltips.jobSchedule')}
+                  helpTopicId="job-scheduler"
+                  onOpenHelp={onOpenHelp}
+                />
+                <button
+                  type="button"
+                  onClick={() => setScheduleOpen((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium"
+                  style={{
+                    backgroundColor: scheduleCron
+                      ? 'var(--accent-primary-soft)'
+                      : 'var(--bg-subtle)',
+                    color: scheduleCron ? 'var(--accent-primary)' : 'var(--text-secondary)',
+                  }}
+                >
+                  <span>{scheduleSummaryText}</span>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 transition-transform duration-200 ${
+                      scheduleOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+              </div>
+            </div>
+
+            {scheduleOpen && (
+              <div
+                className="space-y-4 px-4 py-4"
+                style={{
+                  borderTop: '1px solid var(--border-subtle)',
+                  backgroundColor: 'var(--bg-canvas)',
+                }}
+              >
+                <div className="grid gap-3.5 sm:grid-cols-[1fr_auto] sm:items-end">
+                  <div>
+                    <span
+                      className="mb-2 block text-xs font-medium"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      {t('dashboard.form.scheduleFreqLabel')}
+                    </span>
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      {SCHEDULE_OPTIONS.map((opt) => {
+                        const active = scheduleCron === opt.value;
+                        return (
+                          <button
+                            key={opt.value ?? 'manual'}
+                            type="button"
+                            onClick={() => setScheduleCron(opt.value)}
+                            className="rounded-lg border px-2.5 py-2 text-xs font-medium transition-all"
+                            style={{
+                              backgroundColor: active
+                                ? 'var(--accent-primary-soft)'
+                                : 'var(--bg-surface)',
+                              borderColor: active
+                                ? 'var(--accent-primary)'
+                                : 'var(--border-subtle)',
+                              color: active ? 'var(--accent-primary)' : 'var(--text-primary)',
+                            }}
+                          >
+                            {t(opt.labelKey)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      className="mb-2 block text-xs font-medium"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      {t('dashboard.form.scheduleHourLabel')}
+                    </label>
+                    <select
+                      value={scheduleHour}
+                      onChange={(e) => setScheduleHour(Number(e.target.value))}
+                      disabled={scheduleCron === null}
+                      className="input-field w-full px-3 py-2 text-xs font-medium tabular-nums disabled:opacity-45 sm:w-28"
+                    >
+                      {HOURS_24.map((h) => (
+                        <option key={h} value={h}>
+                          {formatHour(h)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <p className="m-0 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                  {t('dashboard.form.scheduleHourHint')}
+                </p>
+
+                {editingJob?.last_scheduled_run_at && (
+                  <p
+                    className="m-0 font-mono text-[11px]"
+                    style={{ color: 'var(--text-tertiary)' }}
+                  >
+                    {t('dashboard.form.lastScheduledRun', {
+                      time: editingJob.last_scheduled_run_at,
+                    })}
+                  </p>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Live Impact Estimator */}

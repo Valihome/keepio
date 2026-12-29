@@ -139,6 +139,17 @@ CREATE INDEX IF NOT EXISTS idx_activity_logs_level
 CREATE INDEX IF NOT EXISTS idx_activity_logs_job_id
     ON activity_logs(job_id, created_at DESC);
 "#,
+}, Migration {
+    version: 3,
+    name: "add_job_filters_and_schedule",
+    sql: r#"
+ALTER TABLE jobs ADD COLUMN include_extensions TEXT;
+ALTER TABLE jobs ADD COLUMN exclude_extensions TEXT;
+ALTER TABLE jobs ADD COLUMN min_file_size_bytes INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE jobs ADD COLUMN schedule_cron TEXT;
+ALTER TABLE jobs ADD COLUMN schedule_hour INTEGER NOT NULL DEFAULT 3;
+ALTER TABLE jobs ADD COLUMN last_scheduled_run_at TEXT;
+"#,
 }];
 
 /// Runs all pending schema migrations and seeds default settings if missing.

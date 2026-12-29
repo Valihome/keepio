@@ -5,7 +5,7 @@ pub mod migrations;
 pub mod quarantine;
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -53,6 +53,7 @@ pub struct SettingsPatch {
 #[derive(Clone)]
 pub struct Database {
     conn: Arc<Mutex<Connection>>,
+    db_path: Option<PathBuf>,
 }
 
 impl Database {
@@ -73,21 +74,41 @@ impl Database {
         }
 
         let conn = Connection::open(path)?;
-        Self::configure_and_migrate(conn)
+        Self::configure_and_migrate(conn, Some(path.to_path_buf()))
     }
 
     /// Opens an in-memory SQLite database with the same PRAGMAs and migrations.
     pub fn open_in_memory() -> Result<Self, rusqlite::Error> {
         let conn = Connection::open_in_memory()?;
-        Self::configure_and_migrate(conn)
+        Self::configure_and_migrate(conn, None)
     }
 
-    fn configure_and_migrate(conn: Connection) -> Result<Self, rusqlite::Error> {
+    fn configure_and_migrate(
+        conn: Connection,
+        db_path: Option<PathBuf>,
+    ) -> Result<Self, rusqlite::Error> {
         apply_pragmas(&conn)?;
         migrations::run_migrations(&conn)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
+            db_path,
         })
+    }
+
+    /// Returns the filesystem path of the SQLite database file, if opened on disk.
+    pub fn db_path(&self) -> Option<&Path> {
+        self.db_path.as_deref()
+    }
+
+    /// Derives the on-disk thumbnail cache directory (`thumbnails/`) next to the SQLite database.
+    pub fn thumbnail_cache_dir(&self) -> PathBuf {
+        match self.db_path.as_deref() {
+            Some(path) => match path.parent() {
+                Some(parent) if !parent.as_os_str().is_empty() => parent.join("thumbnails"),
+                _ => PathBuf::from("thumbnails"),
+            },
+            None => std::env::temp_dir().join("keepio-thumbnails-memory"),
+        }
     }
 
     /// Runs a closure with exclusive access to the underlying SQLite connection.

@@ -34,9 +34,12 @@ pub async fn list_logs(
     let levels = parse_levels(query.level.as_deref())?;
 
     if let Some(ref cat) = query.category {
-        if !matches!(cat.as_str(), "scan" | "quarantine" | "restore" | "system") {
+        if !matches!(
+            cat.as_str(),
+            "scan" | "quarantine" | "restore" | "system" | "scheduler"
+        ) {
             return Err(AppError::BadRequest(
-                "Invalid 'category': expected 'scan', 'quarantine', 'restore', or 'system'"
+                "Invalid 'category': expected 'scan', 'quarantine', 'restore', 'system', or 'scheduler'"
                     .to_string(),
             ));
         }

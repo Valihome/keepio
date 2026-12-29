@@ -307,6 +307,7 @@ async fn activity_logs_api_supports_pagination_filtering_and_clearing() {
                 priority: Some(10),
                 is_read_only: Some(false),
             }],
+            ..Default::default()
         })
         .expect("create job");
 
