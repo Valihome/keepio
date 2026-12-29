@@ -18,7 +18,7 @@ Interfața respectă principiile Apple Human Interface Guidelines:
 * `theme/themeRegistry.ts` & `theme/ThemeProvider.tsx` — registru de teme + sincronizare automată cu OS (`prefers-color-scheme`) pentru modul implicit `system` și persistență în SQLite (`PATCH /api/v1/settings`).
 * `i18n/locales/ro.json`, `i18n/locales/en.json` & `i18n/I18nProvider.tsx` — dicționare complete **Română (`ro`)** și **Engleză (`en`)**, cu detectare automată din browser (`navigator.languages`) și sincronizare cu `GET/PATCH /api/v1/settings`.
 * `api/types.ts` & `api/client.ts` — client REST/SSE complet tipat pentru `/api/v1`.
-* `components/` — `JobModal`, `FolderPickerModal`, `FileThumbnail`, `ImageLightboxModal`, `ImpactEstimator`, `HelpTooltip`, `StatusBadge`.
+* `components/` — `LoginScreen`, `JobModal`, `FolderPickerModal`, `FileThumbnail`, `ImageLightboxModal`, `ImpactEstimator`, `HelpTooltip`, `StatusBadge`.
 * `views/` — `DashboardView`, `LiveScanView`, `ReviewView`, `QuarantineView`, `ActivityLogView`, `HelpView`, `SettingsView`.
 
 ---
@@ -78,6 +78,6 @@ Meniul **Help** (`HelpView.tsx`) este alimentat din fișierele i18n (`ro.json` �
 
 1. **Căutare instantanee:** filtrează în timp real toate cele 3 secțiuni (titluri, categorii, tag-uri, scenarii și descrieri).
 2. **Pornire rapidă (4 pași):** fluxul recomandat de la crearea job-ului Read-Only până la Dry-Run și Undo 1-Click.
-3. **Dicționar complet de câmpuri și funcții (16 intrări):** acoperă fiecare setare și regulă cheie (*Read-Only*, *Prioritate folder*, *Silent*, *Balanced*, *Turbo*, *Folder Carantină*, *Dry-Run*, *Apply Auto-Keep*, *Resolve*, *Ignore Pair*, *Undo / Restore 1-Click*, *Zero Suprascriere `_1, _2, _3`*, *Indexare Incrementală & Excluderi OS*, *Retenție Jurnal de Activitate 7/30/90 zile*, *Filtre Fișiere per Job* și *Programare Automată / Scheduler*) cu 3 câmpuri structurate: **Ce face**, **Când să folosești** și **Impact viteză / siguranță**.
+3. **Dicționar complet de câmpuri și funcții (17 intrări):** acoperă fiecare setare și regulă cheie (*Read-Only*, *Prioritate folder*, *Silent*, *Balanced*, *Turbo*, *Folder Carantină*, *Dry-Run*, *Apply Auto-Keep*, *Resolve*, *Ignore Pair*, *Undo / Restore 1-Click*, *Zero Suprascriere `_1, _2, _3`*, *Indexare Incrementală & Excluderi OS*, *Retenție Jurnal de Activitate 7/30/90 zile*, *Filtre Fișiere per Job*, *Programare Automată / Scheduler* și *Protecție Opțională cu Parolă `KEEPIO_PASSWORD`*) cu 3 câmpuri structurate: **Ce face**, **Când să folosești** și **Impact viteză / siguranță**.
 4. **Matricea de Combinații („Ce se întâmplă dacă...”):** explică scenarii concrete precum `Silent + Filtre Fișiere + Programare Automată`, `Silent + Read-Only`, `Turbo + Apply Auto-Keep`, `Toate folderele Read-Only + Dry-Run`, `Balanced + Priorități + Ignore Pair`, `Restore 1-Click cu coliziune Zero Suprascriere` și `Pause / Resume cu SQLite WAL`.
 5. **Tooltip-uri discrete (`HelpTooltip.tsx`):** iconiță `?` lângă câmpurile cheie (*Read-Only*, *Prioritate*, *Profil performanță*, *Folder Carantină*, *Filtre Fișiere*, *Programare Automată*, *Dry-Run*, *Apply Auto-Keep*, *Ignore Pair*, *Zero Suprascriere*) cu link direct **„Vezi în Help →”** care deschide și evidențiază intrarea corespunzătoare în dicționar.

@@ -105,7 +105,7 @@ async fn health_endpoint_returns_expected_metadata() {
     let health: HealthResponse = serde_json::from_slice(&body).unwrap();
 
     assert_eq!(health.status, "ok");
-    assert_eq!(health.version, "0.1.0");
+    assert_eq!(health.version, "0.2.0");
     assert!(health.cpu_cores >= 1);
     assert!(matches!(health.runtime_mode.as_str(), "desktop" | "docker"));
 }

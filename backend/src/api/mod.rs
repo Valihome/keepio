@@ -1,3 +1,4 @@
+pub mod auth;
 pub mod files;
 pub mod fs_browse;
 pub mod groups;
@@ -7,17 +8,22 @@ pub mod logs;
 pub mod quarantine;
 pub mod settings;
 
+use axum::middleware;
 use axum::routing::{get, post};
 use axum::Router;
 
 use crate::error::AppError;
 use crate::AppState;
 
-/// Creates the `/api/v1` sub-router.
-pub fn router() -> Router<AppState> {
+/// Creates the `/api/v1` sub-router with optional HttpOnly session authentication middleware.
+pub fn router(state: AppState) -> Router<AppState> {
     Router::new()
-        // System, Filesystem Browse, Logs & Settings
+        // Public System & Authentication Endpoints
         .route("/health", get(health::get_health))
+        .route("/auth/status", get(auth::get_auth_status))
+        .route("/auth/login", post(auth::login))
+        .route("/auth/logout", post(auth::logout))
+        // Filesystem Browse, Logs & Settings
         .route("/fs/browse", get(fs_browse::browse_fs))
         .route("/logs", get(logs::list_logs).delete(logs::clear_logs))
         .route(
@@ -60,4 +66,5 @@ pub fn router() -> Router<AppState> {
             post(quarantine::restore_item),
         )
         .fallback(|| async { AppError::NotFound("API endpoint not found".to_string()) })
+        .layer(middleware::from_fn_with_state(state, auth::require_auth))
 }

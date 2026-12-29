@@ -12,6 +12,11 @@ export interface HealthResponse {
   runtime_mode: 'docker' | 'desktop' | string;
 }
 
+export interface AuthStatusResponse {
+  auth_enabled: boolean;
+  authenticated: boolean;
+}
+
 export interface BrowseEntry {
   name: string;
   path: string;

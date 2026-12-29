@@ -34,13 +34,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    let state = AppState::new(db);
+    let password = std::env::var("KEEPIO_PASSWORD")
+        .ok()
+        .filter(|p| !p.trim().is_empty());
+    let state = AppState::new(db).with_password(password);
     let _scheduler_handle = keepio_backend::scheduler::spawn_scheduler(state.clone());
 
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         cpu_cores = state.cpu_cores,
         runtime_mode = %state.runtime_mode,
+        auth_enabled = state.auth.is_enabled(),
         bind = %bind_addr,
         browse_root = %browse_root,
         thumbnail_cache = %state.thumbnail_cache_dir.display(),
@@ -50,9 +54,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let app = build_router_with_static(state, static_dir.as_deref());
     let listener = tokio::net::TcpListener::bind(bind_addr).await?;
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await?;
 
     Ok(())
 }

@@ -21,6 +21,7 @@ Imaginea Docker combină într-un singur container ușor (bazat pe `debian:bookw
 | `KEEPIO_DB_PATH` | `/data/keepio.db` | Calea fișierului SQLite WAL |
 | `KEEPIO_BROWSE_ROOT` | `/mnt` | Directorul rădăcină expus de **Folder Picker** (`/api/v1/fs/browse`) |
 | `KEEPIO_STATIC_DIR` | `/app/static` | Directorul cu build-ul frontend servit de Axum (omis în dev local cu Vite) |
+| `KEEPIO_PASSWORD` | *(nesetat)* | Opțional: activează autentificarea prin cookie `HttpOnly` (TTL 7 zile, rate-limit per IP). Lăsat gol/nesetat = zero fricțiune în LAN local; recomandat la expunere prin Cloudflare Tunnel / reverse proxy |
 
 > **IMPORTANT — Mutare Atomică Instantanee (Zero Copiere Fizică):**
 > Pentru ca mutarea în carantină și **Restore 1-Click** să fie instantanee (`rename` atomic), folderul de carantină și folderele scanate trebuie să fie pe **același volum/filesystem**.
@@ -127,7 +128,7 @@ docker buildx inspect --bootstrap
 docker buildx build \
   --platform linux/amd64,linux/arm64 \
   -t ghcr.io/<user>/keepio:latest \
-  -t ghcr.io/<user>/keepio:0.1.0 \
+  -t ghcr.io/<user>/keepio:0.2.0 \
   --push \
   .
 ```

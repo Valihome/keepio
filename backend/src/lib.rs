@@ -1,4 +1,5 @@
 pub mod api;
+pub mod auth;
 pub mod db;
 pub mod error;
 pub mod fs_safe;
@@ -7,10 +8,11 @@ pub mod scheduler;
 
 use std::path::{Path, PathBuf};
 
+use auth::AuthManager;
 use axum::extract::Request;
 use axum::http::header::{
-    ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS, ACCESS_CONTROL_ALLOW_ORIGIN,
-    ORIGIN,
+    ACCESS_CONTROL_ALLOW_CREDENTIALS, ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS,
+    ACCESS_CONTROL_ALLOW_ORIGIN, ORIGIN,
 };
 use axum::http::{HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
@@ -28,6 +30,7 @@ pub struct AppState {
     pub runtime_mode: String,
     pub scan_manager: ScanManager,
     pub thumbnail_cache_dir: PathBuf,
+    pub auth: AuthManager,
 }
 
 impl AppState {
@@ -44,7 +47,15 @@ impl AppState {
             runtime_mode,
             scan_manager: ScanManager::new(),
             thumbnail_cache_dir,
+            auth: AuthManager::disabled(),
         }
+    }
+
+    /// Configures optional password protection (`KEEPIO_PASSWORD`).
+    /// Passing `None` or an empty/blank string keeps authentication disabled.
+    pub fn with_password(mut self, password: Option<String>) -> Self {
+        self.auth = AuthManager::from_password(password.as_deref());
+        self
     }
 
     /// Overrides the on-disk thumbnail cache directory (useful for isolated tests).
@@ -62,7 +73,7 @@ pub fn build_router(state: AppState) -> Router {
 /// Builds the full Keepio HTTP router mounted under `/api/v1`, optionally serving the
 /// compiled frontend SPA from `static_dir` with `index.html` fallback for client routes.
 pub fn build_router_with_static(state: AppState, static_dir: Option<&Path>) -> Router {
-    let mut router = Router::new().nest("/api/v1", api::router());
+    let mut router = Router::new().nest("/api/v1", api::router(state.clone()));
 
     if let Some(dir) = static_dir {
         let index_html = dir.join("index.html");
@@ -108,6 +119,10 @@ fn apply_cors_headers(headers: &mut axum::http::HeaderMap, origin: Option<&str>)
     if let Some(orig) = origin {
         if let Ok(val) = HeaderValue::from_str(orig) {
             headers.insert(ACCESS_CONTROL_ALLOW_ORIGIN, val);
+            headers.insert(
+                ACCESS_CONTROL_ALLOW_CREDENTIALS,
+                HeaderValue::from_static("true"),
+            );
         }
     } else {
         headers.insert(ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));

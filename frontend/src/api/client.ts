@@ -1,6 +1,7 @@
 import type {
   ApplyAutoKeepResponse,
   AppSettings,
+  AuthStatusResponse,
   BrowseResponse,
   ClearLogsResponse,
   CreateJobInput,
@@ -21,6 +22,12 @@ import type {
 
 const API_BASE = '/api/v1';
 
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
+
 export class ApiError extends Error {
   readonly status: number;
 
@@ -38,6 +45,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   const res = await fetch(`${API_BASE}${path}`, {
+    credentials: 'same-origin',
     ...init,
     headers,
   });
@@ -51,6 +59,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       // fallback to status text
       if (res.statusText) message = `${res.status} ${res.statusText}`;
     }
+    if (res.status === 401 && !path.startsWith('/auth/') && unauthorizedHandler) {
+      unauthorizedHandler();
+    }
     throw new ApiError(res.status, message);
   }
 
@@ -58,6 +69,18 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  // Authentication (optional KEEPIO_PASSWORD)
+  getAuthStatus: () => request<AuthStatusResponse>('/auth/status'),
+  login: (password: string) =>
+    request<AuthStatusResponse>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    }),
+  logout: () =>
+    request<AuthStatusResponse>('/auth/logout', {
+      method: 'POST',
+    }),
+
   // System, Filesystem Browse & Settings
   getHealth: () => request<HealthResponse>('/health'),
   browseFs: (path?: string) => {

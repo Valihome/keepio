@@ -5,6 +5,7 @@ import {
   BookOpen,
   LayoutDashboard,
   Layers,
+  LogOut,
   Moon,
   ScrollText,
   Settings,
@@ -13,7 +14,7 @@ import {
   Monitor,
   X,
 } from 'lucide-react';
-import { api } from './api/client';
+import { api, setUnauthorizedHandler } from './api/client';
 import type {
   CreateJobInput,
   HealthResponse,
@@ -21,6 +22,7 @@ import type {
   QuarantineBatchSummary,
   ThrottleProfile,
 } from './api/types';
+import { LoginScreen } from './components/LoginScreen';
 import { useI18n, type Language } from './i18n/I18nProvider';
 import { useTheme } from './theme/ThemeProvider';
 import type { ThemeId } from './theme/themeRegistry';
@@ -44,6 +46,10 @@ export const App: React.FC = () => {
   const { t, language, setLanguage, hydrateLanguage } = useI18n();
   const { theme, setTheme, hydrateTheme } = useTheme();
 
+  const [authChecked, setAuthChecked] = useState(false);
+  const [authEnabled, setAuthEnabled] = useState(false);
+  const [authenticated, setAuthenticated] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [defaultProfile, setDefaultProfile] = useState<ThrottleProfile>('silent');
@@ -102,8 +108,48 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  // Initial bootstrap: health, settings, jobs, quarantine, log counts
+  // Register global 401 handler so expired/revoked sessions redirect cleanly to LoginScreen.
   useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setAuthEnabled(true);
+      setAuthenticated(false);
+      setJobs([]);
+      setBatches([]);
+      setLogWarnCount(0);
+      setLogErrorCount(0);
+    });
+    return () => setUnauthorizedHandler(null);
+  }, []);
+
+  // Step 1: Check optional KEEPIO_PASSWORD auth status before loading protected data.
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const status = await api.getAuthStatus();
+        if (!active) return;
+        setAuthEnabled(status.auth_enabled);
+        setAuthenticated(status.authenticated);
+      } catch {
+        // Backend offline — allow shell to render with offline status pill.
+        if (!active) return;
+        setAuthEnabled(false);
+        setAuthenticated(true);
+      } finally {
+        if (active) setAuthChecked(true);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Step 2: Bootstrap protected data once authenticated (or when auth is disabled).
+  useEffect(() => {
+    if (!authChecked) return;
+    if (authEnabled && !authenticated) return;
+
     let active = true;
     (async () => {
       try {
@@ -126,7 +172,40 @@ export const App: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [hydrateLanguage, hydrateTheme, refreshJobs, refreshBatches, refreshLogCounts]);
+  }, [
+    authChecked,
+    authEnabled,
+    authenticated,
+    hydrateLanguage,
+    hydrateTheme,
+    refreshJobs,
+    refreshBatches,
+    refreshLogCounts,
+  ]);
+
+  const handleAuthenticated = useCallback(() => {
+    setAuthEnabled(true);
+    setAuthenticated(true);
+    setLoadingJobs(true);
+  }, []);
+
+  const handleLogout = useCallback(async () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await api.logout();
+    } catch {
+      // Clear local session state even if network call fails.
+    } finally {
+      setAuthenticated(false);
+      setJobs([]);
+      setBatches([]);
+      setLogWarnCount(0);
+      setLogErrorCount(0);
+      setToast(null);
+      setLoggingOut(false);
+    }
+  }, [loggingOut]);
 
   const handleUpdateSettings = useCallback(
     async (patch: {
@@ -267,6 +346,21 @@ export const App: React.FC = () => {
     { id: 'settings', label: t('nav.settings'), icon: <Settings className="h-4 w-4" /> },
   ];
 
+  if (!authChecked) {
+    return (
+      <div
+        className="flex min-h-screen items-center justify-center text-sm"
+        style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-secondary)' }}
+      >
+        {t('common.loading')}
+      </div>
+    );
+  }
+
+  if (authEnabled && !authenticated) {
+    return <LoginScreen onAuthenticated={handleAuthenticated} />;
+  }
+
   return (
     <div className="flex min-h-screen" style={{ backgroundColor: 'var(--bg-canvas)' }}>
       {/* Translucent Apple-Style Sidebar */}
@@ -374,6 +468,19 @@ export const App: React.FC = () => {
             <ShieldCheck className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--status-success)' }} />
             <span>{t('app.zeroDeleteBadge')}</span>
           </div>
+
+          {authEnabled && authenticated && (
+            <button
+              type="button"
+              disabled={loggingOut}
+              onClick={() => void handleLogout()}
+              className="btn-ghost flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <LogOut className="h-3.5 w-3.5 shrink-0" />
+              <span>{t('auth.logout')}</span>
+            </button>
+          )}
         </div>
       </aside>
 
@@ -470,6 +577,20 @@ export const App: React.FC = () => {
               )}
               <span className="hidden sm:inline">{t(`settings.themeNames.${theme}`)}</span>
             </button>
+
+            {authEnabled && authenticated && (
+              <button
+                type="button"
+                disabled={loggingOut}
+                onClick={() => void handleLogout()}
+                className="btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium"
+                title={t('auth.logout')}
+                aria-label={t('auth.logout')}
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span className="hidden lg:inline">{t('auth.logout')}</span>
+              </button>
+            )}
           </div>
         </header>
 

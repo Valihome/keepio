@@ -9,6 +9,21 @@
     "modeDocker": "NAS / Docker",
     "zeroDeleteBadge": "Zero Direct Delete · Quarantine & Undo"
   },
+  "auth": {
+    "loginTitle": "Keepio is protected",
+    "loginSubtitle": "Enter the password configured in KEEPIO_PASSWORD to unlock the interface.",
+    "passwordLabel": "Password",
+    "passwordPlaceholder": "Enter password...",
+    "showPassword": "Show password",
+    "hidePassword": "Hide password",
+    "signInButton": "Sign In",
+    "signingIn": "Signing in...",
+    "logout": "Sign out",
+    "invalidPassword": "Incorrect password. Please try again.",
+    "rateLimited": "Too many failed attempts. Please wait a minute and try again.",
+    "genericError": "Sign-in failed. Please check your connection to the server.",
+    "cookieNotice": "Secured with HttpOnly session cookie (7 days)"
+  },
   "nav": {
     "dashboard": "Dashboard & Jobs",
     "liveScan": "Live Scan",
@@ -520,6 +535,14 @@
         "summary": "Automatically starts the job at your chosen local hour (default 03:00), checked once per minute in the background. Never triggers twice in the same day/window and skips if the job is already active. Every scheduled run is recorded in the Activity Log under the Scheduler source.",
         "whenToUse": "For NAS archives that receive continuous phone/PC backups so duplicates are already indexed by morning.",
         "impact": "Hands-free indexing; scheduled scans only detect and prepare duplicate groups without moving or deleting files automatically."
+      },
+      {
+        "id": "password-protection",
+        "category": "Safety",
+        "title": "Optional Password Protection (KEEPIO_PASSWORD)",
+        "summary": "When the KEEPIO_PASSWORD environment variable is set, all /api/v1/* endpoints (including thumbnails and SSE) require a valid HttpOnly session cookie (SameSite=Lax, 7-day TTL, automatic Secure flag over HTTPS). Includes constant-time password verification and per-IP rate limiting (5 failed attempts/minute). When unset or empty, authentication is completely disabled.",
+        "whenToUse": "Optional on a private LAN; strongly recommended whenever exposing Keepio behind a reverse proxy or Cloudflare Tunnel.",
+        "impact": "Zero friction locally (disabled by default) and full API & media protection when enabled."
       }
     ],
     "matrix": [

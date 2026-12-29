@@ -9,6 +9,21 @@
     "modeDocker": "NAS / Docker",
     "zeroDeleteBadge": "Zero Ștergere Directă · Carantină & Undo"
   },
+  "auth": {
+    "loginTitle": "Keepio este protejat",
+    "loginSubtitle": "Introdu parola configurată în KEEPIO_PASSWORD pentru a accesa interfața.",
+    "passwordLabel": "Parolă",
+    "passwordPlaceholder": "Introdu parola...",
+    "showPassword": "Afișează parola",
+    "hidePassword": "Ascunde parola",
+    "signInButton": "Autentificare",
+    "signingIn": "Se verifică...",
+    "logout": "Deconectare",
+    "invalidPassword": "Parolă incorectă. Verifică și încearcă din nou.",
+    "rateLimited": "Prea multe încercări eșuate. Așteaptă un minut și încearcă din nou.",
+    "genericError": "Autentificarea a eșuat. Verifică conexiunea cu serverul.",
+    "cookieNotice": "Sesiune securizată prin cookie HttpOnly (7 zile)"
+  },
   "nav": {
     "dashboard": "Dashboard & Job-uri",
     "liveScan": "Scanare Live",
@@ -520,6 +535,14 @@
         "summary": "Pornește automat scanarea job-ului la ora locală configurată (implicit 03:00), verificând o dată pe minut în fundal. Nu pornește niciodată dublu în aceeași zi/fereastră și sare automat dacă job-ul are deja o scanare activă. Fiecare pornire este înregistrată în Jurnal cu sursa Programator (scheduler).",
         "whenToUse": "Pentru arhive NAS care primesc constant backup-uri de pe telefon sau PC, astfel încât duplicatele să fie deja indexate dimineața.",
         "impact": "Zero intervenție manuală; scanarea programată detectează și pregătește grupurile fără a șterge sau muta nimic automat fără aprobarea ta."
+      },
+      {
+        "id": "password-protection",
+        "category": "Siguranță",
+        "title": "Protecție Opțională cu Parolă (KEEPIO_PASSWORD)",
+        "summary": "Când variabila de mediu KEEPIO_PASSWORD este setată, toate rutele /api/v1/* (inclusiv thumbnail-urile și SSE) cer o sesiune validă bazată pe cookie HttpOnly (SameSite=Lax, TTL 7 zile, cu Secure automat pe HTTPS). Include comparare în timp constant și rate-limiting per IP (max. 5 încercări eșuate/minut). Când lipsește sau este goală, autentificarea este dezactivată complet.",
+        "whenToUse": "Opțional în LAN local; recomandat ori de câte ori expui Keepio printr-un reverse proxy, VPN partajat sau Cloudflare Tunnel.",
+        "impact": "Zero fricțiune local (dezactivat implicit) și protecție completă a API-ului și imaginilor când este activat."
       }
     ],
     "matrix": [

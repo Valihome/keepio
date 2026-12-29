@@ -164,10 +164,15 @@ CREATE INDEX idx_activity_logs_job_id     ON activity_logs(job_id, created_at DE
 
 Prefix comun: `/api/v1`
 
-### 3.1. Sistem, Navigare Filesystem & Setări
+> **Protecție Opțională cu Parolă (`KEEPIO_PASSWORD`):** Dacă variabila de mediu `KEEPIO_PASSWORD` este setată și negoală, toate rutele `/api/v1/*` (inclusiv `/api/v1/files/{id}/thumbnail` și SSE `/events`) necesită un cookie valid `keepio_session` (`HttpOnly`) — altfel returnează `401 Unauthorized`. Excepții publice: `/api/v1/health`, `/api/v1/auth/status`, `/api/v1/auth/login`, `/api/v1/auth/logout`. Folosirea cookie-ului `HttpOnly` permite încărcarea securizată a imaginilor în `<img src="/api/v1/files/:id/thumbnail">` fără a expune tokenuri în URL.
+
+### 3.1. Autentificare Opțională (`KEEPIO_PASSWORD`), Sistem, Navigare Filesystem & Setări
 | Metodă | Endpoint | Descriere |
 | :--- | :--- | :--- |
-| `GET` | `/api/v1/health` | Status server (`"ok"`), versiune Keepio (`"0.1.0"`), număr nuclee CPU (`cpu_cores`) și mod de rulare (`"docker"` / `"desktop"`). |
+| `GET` | `/api/v1/health` | Status server (`"ok"`), versiune Keepio (`"0.2.0"`), număr nuclee CPU (`cpu_cores`) și mod de rulare (`"docker"` / `"desktop"`). Public (exceptat de la autentificare). |
+| `GET` | `/api/v1/auth/status` | Returnează `{ "auth_enabled": bool, "authenticated": bool }`. Public. Când `KEEPIO_PASSWORD` lipsește sau este goală, returnează `{ "auth_enabled": false, "authenticated": true }`. |
+| `POST` | `/api/v1/auth/login` | Primește `{ "password": "..." }`. Compară parola în timp constant (keyed BLAKE3 digest per proces), aplică rate-limiting în memorie per IP (`CF-Connecting-IP` / `X-Forwarded-For` / `X-Real-IP` / peer IP — max. **5 încercări eșuate / minut** → `429 Too Many Requests` cu `Retry-After`). La succes generează un token de sesiune aleatoriu de 32 octeți CSPRNG (TTL 7 zile în memorie) și setează cookie-ul `keepio_session` cu `HttpOnly; SameSite=Lax; Path=/; Max-Age=604800` (plus `Secure` când cererea vine pe HTTPS / `X-Forwarded-Proto: https`). |
+| `POST` | `/api/v1/auth/logout` | Invalidează sesiunea din memorie și șterge cookie-ul `keepio_session` (`Max-Age=0`). Public. |
 | `GET` | `/api/v1/fs/browse?path=<optional>` | Navigare sigură exclusiv pe directoare (pentru **Folder Picker**). Fără `path`: pe Windows listează partițiile/discurile disponibile (`C:\`, `D:\`, ...); pe Linux/macOS listează `/` (sau directorul definit în variabila de mediu `KEEPIO_BROWSE_ROOT`, util în Docker/NAS). Cu `path`: validează existența directorului (`404`/`400`), returnează `{ "current_path", "parent_path", "entries": [{ "name", "path" }] }` sortat alfabetic, ignorând fișierele și folderele fără permisiuni. |
 | `GET` | `/api/v1/logs` | Listează **Jurnalul de Activitate** paginat (`?page=1&limit=50`), ordonat descrescător după `created_at` și `id`, cu filtre opționale `level` (`info`, `success`, `warn`, `error`, sau listă separată prin virgulă ex: `warn,error`), `job_id` și `category` (`scan`, `quarantine`, `restore`, `system`, `scheduler`). Include contoare globale `warn_count` și `error_count` pentru badge-ul din UI. |
 | `DELETE` | `/api/v1/logs` | Golește istoricul de loguri (`?job_id=...` opțional) și returnează `{ "deleted": <count> }`. |

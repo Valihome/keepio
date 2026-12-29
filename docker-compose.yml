@@ -23,6 +23,8 @@ services:
       - KEEPIO_BROWSE_ROOT=/mnt
       - KEEPIO_STATIC_DIR=/app/static
       - KEEPIO_RUNTIME_MODE=docker
+      # Optional: Set a password to enable HttpOnly cookie login (leave unset/empty to disable auth locally)
+      # - KEEPIO_PASSWORD=${KEEPIO_PASSWORD:-}
     volumes:
       # Persistent SQLite WAL database (index, jobs, activity logs, quarantine audit log)
       - ${KEEPIO_DATA_DIR:-./data}:/data
