@@ -1,0 +1,24 @@
+# Git & editor metadata
+.git
+.gitignore
+.vscode
+.idea
+
+# Build artifacts & local dependencies
+backend/target
+frontend/node_modules
+frontend/dist
+frontend/.vite
+
+# Local runtime databases & user data
+*.db
+*.db-wal
+*.db-shm
+data
+media
+quarantine
+.env
+
+# Documentation (not needed inside runtime image)
+docs
+*.md

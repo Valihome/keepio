@@ -1,0 +1,511 @@
+{
+  "app": {
+    "name": "Keepio",
+    "tagline": "Deduplicare 100% locală, Zero-Freeze",
+    "backendConnected": "Backend conectat",
+    "backendOffline": "Backend deconectat",
+    "cores": "{{count}} nuclee",
+    "modeDesktop": "Desktop",
+    "modeDocker": "NAS / Docker",
+    "zeroDeleteBadge": "Zero Ștergere Directă · Carantină & Undo"
+  },
+  "nav": {
+    "dashboard": "Dashboard & Job-uri",
+    "liveScan": "Scanare Live",
+    "review": "Review Duplicate",
+    "quarantine": "Carantină & Undo",
+    "activityLog": "Jurnal Activitate",
+    "help": "Ajutor & Ghid",
+    "settings": "Setări"
+  },
+  "common": {
+    "save": "Salvează",
+    "cancel": "Anulează",
+    "create": "Creează",
+    "edit": "Editează",
+    "delete": "Șterge",
+    "close": "Închide",
+    "refresh": "Reîncarcă",
+    "loading": "Se încarcă...",
+    "search": "Caută...",
+    "noData": "Nu există date de afișat.",
+    "page": "Pagina {{page}} din {{total}}",
+    "previous": "Înapoi",
+    "next": "Înainte",
+    "never": "Niciodată",
+    "files": "{{count}} fișiere",
+    "groups": "{{count}} grupuri",
+    "retry": "Reîncearcă",
+    "selectJob": "Selectează job-ul",
+    "all": "Toate",
+    "confirm": "Confirmă",
+    "openHelp": "Vezi în Help"
+  },
+  "status": {
+    "idle": "Pregătit",
+    "running": "În curs",
+    "paused": "Pauză",
+    "completed": "Finalizat",
+    "cancelled": "Oprit",
+    "failed": "Eroare",
+    "pending": "În așteptare",
+    "resolved": "Rezolvat",
+    "ignored": "Ignorat",
+    "quarantined": "În carantină",
+    "restored": "Restaurat",
+    "purged": "Curățat"
+  },
+  "profiles": {
+    "silent": "Silent",
+    "silentDesc": "1 worker + pauze I/O · Ideal pentru NAS & fundal",
+    "balanced": "Balanced",
+    "balancedDesc": "2 workeri paraleli · Echilibru desktop / SSD",
+    "turbo": "Turbo",
+    "turboDesc": "Toate nucleele CPU · Viteză maximă pe stocare rapidă"
+  },
+  "tooltips": {
+    "readOnly": "Sursă de Adevăr (Read-Only): Keepio nu va muta niciodată fișiere din acest folder. Orice duplicat aflat aici este garantat KEEP, iar copiile din alte foldere sunt marcate pentru carantină.",
+    "priority": "Prioritatea decide originalul atunci când niciun folder nu este Read-Only. Valoare mai mică = prioritate mai mare (ex: 1 bate 10).",
+    "throttleProfile": "Controlează concurența și pauzele I/O ale motorului Rust (Zero-Freeze): Silent protejează NAS-ul, Balanced folosește 2 workeri, Turbo folosește toate nucleele.",
+    "quarantineDir": "Folderul în care sunt mutate în siguranță duplicatele. Ideal pe același disc/volum pentru mutare atomică instantanee. Keepio nu șterge niciodată direct fișierele.",
+    "dryRun": "Simulează aplicarea regulilor Auto-Keep pe grupurile în așteptare fără să atingă discul sau baza de date. Afișează numărul exact de fișiere, spațiul eliberat și garanția 0 fișiere din Read-Only.",
+    "applyAutoKeep": "Mută într-un singur lot de carantină toate copiile exacte (SHA-256) recomandate QUARANTINE, respectând Read-Only și Zero Suprascriere (_1, _2, _3). Reversibil printr-un singur click.",
+    "ignorePair": "Marchează grupul ca ignorat și salvează perechile în tabela ignored_pairs pentru ca scanările viitoare să nu le mai raporteze.",
+    "zeroOverwrite": "Regula Zero Suprascriere: dacă la destinație (carantină sau Restore) există deja un fișier cu același nume, Keepio adaugă automat _1, _2, _3 înainte de extensie și nu suprascrie nimic."
+  },
+  "dashboard": {
+    "title": "Dashboard & Job-uri",
+    "subtitle": "Configurează profilele de scanare, folderele Sursă de Adevăr și pornește scanări incrementale în siguranță.",
+    "newJob": "Job nou",
+    "totalJobs": "Job-uri configurate",
+    "activeScans": "Scanări active",
+    "quarantineBatches": "Loturi în carantină",
+    "protectedSpace": "Spațiu în carantină",
+    "emptyTitle": "Niciun job configurat încă",
+    "emptyDesc": "Creează primul profil de scanare alegând folderele de verificat și un folder de carantină pe același volum.",
+    "foldersCount": "{{count}} foldere",
+    "readOnlyCount": "{{count}} Read-Only",
+    "lastRun": "Ultima rulare",
+    "startScan": "Pornește scanarea",
+    "viewLive": "Vezi Live",
+    "reviewDuplicates": "Review",
+    "viewLog": "Vezi jurnal",
+    "deleteConfirm": "Ștergi job-ul „{{name}}”? Fișierele de pe disc nu vor fi atinse.",
+    "form": {
+      "createTitle": "Creează Job de Scanare",
+      "editTitle": "Editează Job",
+      "nameLabel": "Nume job",
+      "namePlaceholder": "ex: Arhivă Foto NAS + Incoming",
+      "quarantineLabel": "Folder carantină",
+      "quarantinePlaceholder": "ex: C:\\Keepio\\Quarantine sau /volume1/keepio-quarantine",
+      "profileLabel": "Profil performanță (Zero-Freeze)",
+      "foldersLabel": "Foldere de scanat",
+      "addFolder": "Adaugă folder",
+      "folderPathPlaceholder": "Cale completă folder (ex: D:\\Poze\\Arhiva)",
+      "priorityLabel": "Prioritate",
+      "readOnlyLabel": "Sursă de Adevăr (Read-Only)",
+      "readOnlyShort": "Read-Only",
+      "removeFolder": "Elimină folder",
+      "browse": "Răsfoiește",
+      "validationName": "Introdu un nume pentru job.",
+      "validationQuarantine": "Introdu calea folderului de carantină.",
+      "validationFolders": "Adaugă cel puțin un folder cu o cale validă.",
+      "validationFolderEmpty": "Completează calea acestui folder sau elimină rândul.",
+      "validationDuplicateFolder": "Aceeași cale de folder apare de mai multe ori.",
+      "validationSummary": "Verifică câmpurile marcate cu roșu înainte de a continua.",
+      "saveChanges": "Salvează modificările",
+      "createJob": "Creează job-ul"
+    },
+    "folderPicker": {
+      "title": "Alege un folder",
+      "subtitle": "Navighează în sistemul de fișiere local sau NAS și selectează directorul dorit.",
+      "rootLabel": "Discuri / Root",
+      "up": "Înapoi",
+      "filterPlaceholder": "Filtrează subfolderele...",
+      "emptyDir": "Acest folder nu conține subfoldere.",
+      "emptyFilter": "Niciun subfolder nu se potrivește filtrului.",
+      "selectedPathLabel": "Folder curent",
+      "selectDriveHint": "Alege mai întâi o partiție / un folder din listă.",
+      "selectCurrent": "Selectează acest folder"
+    },
+    "estimator": {
+      "title": "Impact Estimator Live",
+      "subtitle": "Calcul instant în funcție de profil și configurarea folderelor",
+      "speed": "Viteză estimată",
+      "load": "Încărcare NAS / CPU",
+      "safety": "Nivel de Siguranță",
+      "low": "Scăzută",
+      "medium": "Moderată",
+      "high": "Ridicată",
+      "maximum": "Maximă",
+      "reasonsTitle": "De ce acest scor?",
+      "reasonSilent": "Profilul Silent limitează scanarea la 1 worker cu pauze I/O de 5 ms — zero blocaje pe HDD/NAS, dar durată mai lungă.",
+      "reasonBalanced": "Profilul Balanced rulează 2 workeri paraleli — echilibru optim între viteză și fluiditatea sistemului.",
+      "reasonTurbo": "Profilul Turbo folosește toate nucleele CPU ({{cores}}) — viteză maximă pe SSD, dar consum crescut de CPU/I/O pe NAS.",
+      "reasonReadOnlySome": "{{count}} folder(e) marcate Sursă de Adevăr (Read-Only): fișierele de acolo sunt protejate garantat (KEEP), crescând siguranța.",
+      "reasonReadOnlyAll": "Toate folderele sunt Read-Only: siguranță absolută (0 fișiere vor fi mutate automat), dar curățarea va necesita ajustarea unui folder de intrare.",
+      "reasonNoReadOnly": "Niciun folder Read-Only: Auto-Keep decide originalul după prioritate (valoare mai mică) și data modificării (cel mai vechi fișier).",
+      "reasonPrioritySpread": "Priorități distincte configurate între foldere — regulile Auto-Keep au o ierarhie clară și predictibilă.",
+      "reasonMultiFolders": "Scanare cross-folder ({{count}} foldere): verificarea SHA-256 în 3 etape și Carantina cu Zero Suprascriere mențin riscul la zero."
+    }
+  },
+  "liveScan": {
+    "title": "Scanare Live",
+    "subtitle": "Progres în timp real prin Server-Sent Events (SSE) cu control Zero-Freeze.",
+    "noJobs": "Creează mai întâi un job în Dashboard pentru a porni o scanare.",
+    "sseConnected": "Stream SSE activ",
+    "sseReconnecting": "Reconectare SSE...",
+    "sseIdle": "În așteptare",
+    "stageLabel": "Etapa curentă",
+    "stages": {
+      "idle": "Pregătit de pornire",
+      "indexing": "Etapa 1 · Indexare & Diff incremental",
+      "partial_hashing": "Etapa 2a · Partial Hash (blake3 64KB + 64KB)",
+      "full_hashing": "Etapa 2b · Verificare SHA-256 completă",
+      "auto_keep": "Etapa 3 · Grupare & Auto-Keep Engine",
+      "completed": "Scanare finalizată",
+      "paused": "Scanare în pauză",
+      "cancelled": "Scanare oprită",
+      "failed": "Scanare eșuată"
+    },
+    "start": "Pornește",
+    "pause": "Pauză",
+    "resume": "Reia",
+    "cancel": "Oprește",
+    "openReview": "Deschide Review Duplicate",
+    "filesScanned": "Fișiere scanate",
+    "filesUnchanged": "Sărite (nemodificate)",
+    "filesProcessed": "Procesate în etapă",
+    "errorsSkipped": "Erori I/O izolate",
+    "groupsFound": "Grupuri duplicate",
+    "progress": "Progres etapă",
+    "liveMessage": "Activitate curentă",
+    "noErrorsNote": "Nicio eroare de permisiuni sau I/O până acum.",
+    "errorsIsolatedNote": "Fișierele inaccesibile au fost izolate automat (status=error) fără a opri scanarea."
+  },
+  "review": {
+    "title": "Review Duplicate",
+    "subtitle": "Revizuire paginată și rapidă din tastatură, cu Dry-Run obligatoriu disponibil oricând.",
+    "noJobs": "Nu există job-uri disponibile. Creează și rulează un job din Dashboard.",
+    "filterStatus": "Status",
+    "sortBy": "Sortare",
+    "sortSizeDesc": "Spațiu recuperabil (mare → mic)",
+    "sortSizeAsc": "Spațiu recuperabil (mic → mare)",
+    "sortCountDesc": "Număr fișiere (mare → mic)",
+    "dryRunBtn": "Dry-Run",
+    "applyAutoKeepBtn": "Apply Auto-Keep",
+    "runningDryRun": "Se simulează...",
+    "applyingAutoKeep": "Se mută în carantină...",
+    "keyboardHintTitle": "Scurtături tastatură",
+    "keyNav": "Navigare grupuri",
+    "keyResolve": "Resolve grup selectat",
+    "keyIgnore": "Ignore Pair",
+    "emptyTitle": "Nu există grupuri pentru filtrul ales",
+    "emptyDesc": "Rulează o scanare sau schimbă filtrul de status pentru a inspecta grupurile rezolvate/ignorate.",
+    "groupHeader": "Grup #{{id}}",
+    "fileSize": "Dimensiune fișier",
+    "reclaimable": "Recuperabil",
+    "copies": "{{count}} copii identice (SHA-256)",
+    "resolveBtn": "Resolve (Carantină)",
+    "ignoreBtn": "Ignore Pair",
+    "keepBadge": "KEEP",
+    "quarantineBadge": "QUARANTINE",
+    "readOnlyBadge": "Sursă de Adevăr · Read-Only",
+    "priorityBadge": "Prioritate {{priority}}",
+    "modified": "Modificat",
+    "noQuarantineTargets": "Toate fișierele din acest grup sunt protejate (KEEP / Read-Only).",
+    "dryRunModal": {
+      "title": "Rezumat Dry-Run (Simulare fără modificări)",
+      "subtitle": "Niciun fișier de pe disc nu a fost mutat sau atins.",
+      "groupsAffected": "Grupuri afectate",
+      "filesToQuarantine": "Fișiere de mutat în carantină",
+      "filesToKeep": "Fișiere păstrate (KEEP)",
+      "reclaimableSpace": "Spațiu eliberat estimat",
+      "readOnlyGuaranteeTitle": "Garanție Sursă de Adevăr (Read-Only): 0 fișiere atinse",
+      "readOnlyGuaranteeDesc": "Motorul Auto-Keep a exclus 100% toate fișierele din folderele Read-Only. Toate mutările aplică Zero Suprascriere (_1, _2, _3).",
+      "previewActions": "Previzualizare acțiuni planificate (primele {{count}})",
+      "emptyActions": "Nu există fișiere eligibile de mutat în carantină.",
+      "proceedApply": "Aplică Auto-Keep acum"
+    },
+    "applyConfirm": "Muți în carantină toate duplicatele exacte recomandate QUARANTINE din grupurile în așteptare? Operațiunea este 100% reversibilă prin Undo 1-Click.",
+    "toastResolved": "Grupul #{{id}} rezolvat: {{count}} fișiere mutate în carantină ({{size}}).",
+    "toastIgnored": "Grupul #{{id}} ignorat ({{pairs}} perechi salvate în excepții).",
+    "toastApplied": "Auto-Keep aplicat: {{groups}} grupuri rezolvate, {{files}} fișiere în carantină ({{size}}).",
+    "toastNothingToMove": "Niciun fișier eligibil de mutat în carantină."
+  },
+  "quarantine": {
+    "title": "Carantină & Undo 1-Click",
+    "subtitle": "Toate fișierele mutate sunt păstrate cu structura originală și pot fi restaurate instant, fără suprascriere.",
+    "batchesTitle": "Loturi de carantină",
+    "emptyTitle": "Carantina este goală",
+    "emptyDesc": "Nu a fost mutat încă niciun fișier. Când aplici Resolve sau Auto-Keep, loturile apar aici cu Undo 1-Click.",
+    "batchId": "Lot",
+    "createdAt": "Creat la",
+    "restoredAt": "Restaurat complet la",
+    "filesSummary": "{{quarantined}} în carantină · {{restored}} restaurate",
+    "restoreBatchBtn": "Restore 1-Click (Tot lotul)",
+    "restoring": "Se restaurează...",
+    "restoreItemBtn": "Restore",
+    "batchDetails": "Fișiere în lot",
+    "selectBatchHint": "Selectează un lot din stânga pentru a inspecta fișierele și a le restaura.",
+    "originalPath": "Cale originală",
+    "quarantinePath": "Cale în carantină",
+    "restoredPath": "Restaurat la",
+    "collisionRenamed": "Zero Suprascriere: redenumit automat",
+    "toastBatchRestored": "Lot restaurat: {{count}} fișiere readuse în siguranță.",
+    "toastItemRestored": "Fișier restaurat în siguranță la: {{path}}"
+  },
+  "logs": {
+    "title": "Jurnal de Activitate",
+    "subtitle": "Istoric clar al scanărilor, fișierelor sărite, mutărilor în carantină și restaurărilor 1-Click.",
+    "filterAll": "Toate",
+    "filterIssues": "Doar Erori & Atenționări",
+    "allJobs": "Toate job-urile",
+    "clearBtn": "Golește jurnalul",
+    "clearConfirm": "Golești definitiv istoricul de activitate? Fișierele și carantina nu sunt afectate.",
+    "clearedToast": "Jurnalul de activitate a fost golit ({{count}} intrări).",
+    "emptyTitle": "Nicio înregistrare în jurnal",
+    "emptyDesc": "Evenimentele de scanare, erorile I/O izolate, mutările în carantină și restaurările vor apărea automat aici.",
+    "showDetails": "Detalii",
+    "hideDetails": "Ascunde detalii",
+    "levels": {
+      "info": "Info",
+      "success": "Succes",
+      "warn": "Atenție",
+      "error": "Eroare"
+    },
+    "categories": {
+      "scan": "Scanare",
+      "quarantine": "Carantină",
+      "restore": "Restaurare",
+      "system": "Sistem"
+    },
+    "recentIssuesTooltip": "{{count}} erori / atenționări în jurnal"
+  },
+  "settings": {
+    "title": "Setări",
+    "subtitle": "Personalizează aspectul, limba interfeței și profilul implicit Zero-Freeze. Modificările se salvează în SQLite.",
+    "appearanceTitle": "Aspect & Teme (Design Tokens)",
+    "appearanceDesc": "Alege modul System (sincronizat cu OS-ul), Light, Dark sau o temă suplimentară de culoare.",
+    "coreThemes": "Teme de bază",
+    "extendedThemes": "Teme extensibile",
+    "themeNames": {
+      "system": "System (Auto)",
+      "light": "Light",
+      "dark": "Dark",
+      "graphite": "Graphite",
+      "warm-paper": "Warm Paper"
+    },
+    "languageTitle": "Limbă interfață (i18n)",
+    "languageDesc": "Detectată automat din browser la prima pornire și sincronizată cu backend-ul.",
+    "langRo": "Română (RO)",
+    "langEn": "English (EN)",
+    "throttleTitle": "Profil implicit de scanare",
+    "throttleDesc": "Folosit ca valoare preselectată pentru job-urile noi.",
+    "retentionTitle": "Retenție Jurnal de Activitate (Auto-Pruning)",
+    "retentionDesc": "Șterge automat la pornire și după fiecare job intrările din activity_logs mai vechi decât limita aleasă și păstrează maxim ultimele 10.000 de rânduri. Jurnalul de carantină (quarantine_log) nu este atins niciodată.",
+    "retentionDays": "{{days}} zile",
+    "retentionHint7": "Ideal pentru mentenanță compactă",
+    "retentionHint30": "Recomandat implicit (echilibru optim)",
+    "retentionHint90": "Istoric extins pentru arhive NAS",
+    "systemInfoTitle": "Informații sistem & Backend",
+    "savedNotice": "Setările au fost sincronizate cu backend-ul.",
+    "syncError": "Setare aplicată local, dar sincronizarea cu backend-ul a eșuat."
+  },
+  "help": {
+    "title": "Ajutor & Ghid Operațional",
+    "subtitle": "Dicționar complet de câmpuri, reguli de siguranță și Matricea de Combinații („Ce se întâmplă dacă...”).",
+    "searchPlaceholder": "Caută orice câmp, profil, regulă sau scenariu (ex: Read-Only, Silent, Dry-Run, _1)...",
+    "tabs": {
+      "all": "Tot ghidul",
+      "quickstart": "Pornire rapidă",
+      "dictionary": "Dicționar câmpuri",
+      "matrix": "Matricea de Combinații"
+    },
+    "noResults": "Nu am găsit rezultate pentru „{{query}}”. Încearcă alt cuvânt cheie (ex: Read-Only, Silent, Dry-Run, Undo).",
+    "whenToUse": "Când să folosești",
+    "impactLabel": "Impact viteză / siguranță",
+    "combinationOutcome": "Rezultat exact",
+    "combinationRecommendation": "Recomandare",
+    "quickstartSteps": [
+      {
+        "step": "1",
+        "title": "Creează un Job & marchează Sursele de Adevăr",
+        "body": "Adaugă folderele de arhivă (bifate Read-Only dacă nu vrei să fie modificate niciodată) și folderele de intrare / backup-uri cu prioritate mai mare numeric (ex: 20). Alege un folder de carantină pe același volum."
+      },
+      {
+        "step": "2",
+        "title": "Rulează Scanarea Incrementală Zero-Freeze",
+        "body": "Keepio indexează în SQLite WAL și face hashing în 3 etape (Size → blake3 64KB+64KB → SHA-256). Pe NAS, lasă profilul pe Silent; poți pune Pauză sau Relua oricând."
+      },
+      {
+        "step": "3",
+        "title": "Verifică cu Dry-Run & Revizuiește din Tastatură",
+        "body": "Apasă Dry-Run pentru a vedea exact câți GB se eliberează și confirmarea că 0 fișiere din Read-Only sunt atinse. Navighează rapid cu ↑/↓, apasă Enter pentru Resolve sau I pentru Ignore."
+      },
+      {
+        "step": "4",
+        "title": "Undo 1-Click din Carantină",
+        "body": "Niciun fișier nu este șters direct. Oricând ai nevoie, intră în Carantină și apasă Restore 1-Click pe întreg lotul sau pe un singur fișier — cu protecție Zero Suprascriere (_1, _2, _3)."
+      }
+    ],
+    "dictionary": [
+      {
+        "id": "read-only",
+        "category": "Siguranță",
+        "title": "Sursă de Adevăr (Read-Only)",
+        "summary": "Marchează un folder ca protejat la scriere/mutare. Toate fișierele din acest folder primesc obligatoriu recomandarea KEEP, iar API-ul refuză (400) orice încercare de a le muta în carantină.",
+        "whenToUse": "Pe arhiva principală deja organizată (ex: /volume1/Photos/Master) atunci când cureți un backup nou sau un folder Incoming.",
+        "impact": "Siguranță maximă (0 fișiere atinse din acel folder); impact zero asupra vitezei de scanare."
+      },
+      {
+        "id": "priority",
+        "category": "Auto-Keep",
+        "title": "Prioritate folder (număr mai mic = prioritate mai mare)",
+        "summary": "Când există duplicate între foldere normale (non-Read-Only), Auto-Keep păstrează copia din folderul cu numărul de prioritate cel mai mic (ex: prioritate 10 bate prioritate 20). La egalitate, păstrează fișierul cu data modificării cea mai veche.",
+        "whenToUse": "Când scanezi simultan o arhivă curată (prioritate 10), un export telefon (prioritate 20) și un folder Downloads (prioritate 30).",
+        "impact": "Decizie 100% deterministă și previzibilă, fără intervenție manuală pe mii de grupuri."
+      },
+      {
+        "id": "profile-silent",
+        "category": "Performanță",
+        "title": "Profil Silent (Zero-Freeze)",
+        "summary": "Limitează motorul de hashing la 1 singur worker concurent și introduce pauze scurte I/O (5 ms) între operațiuni pentru a nu satura discurile HDD sau NAS-ul.",
+        "whenToUse": "Implicit pe NAS (Synology, QNAP, TrueNAS), HDD-uri externe sau când lucrezi activ pe PC în timp ce rulează scanarea.",
+        "impact": "Încărcare NAS/CPU minimă, zero freeze; viteză moderată la prima scanare."
+      },
+      {
+        "id": "profile-balanced",
+        "category": "Performanță",
+        "title": "Profil Balanced",
+        "summary": "Rulează 2 workeri paraleli fără pauze artificiale de I/O, oferind un compromis rapid și stabil.",
+        "whenToUse": "Pe Desktop/Laptop cu SSD sau pe NAS modern cu cache NVMe și cel puțin 4 nuclee.",
+        "impact": "Viteză ~2x față de Silent, încărcare CPU/I/O moderată."
+      },
+      {
+        "id": "profile-turbo",
+        "category": "Performanță",
+        "title": "Profil Turbo",
+        "summary": "Folosește toate nucleele CPU disponibile pentru calculul blake3 și SHA-256 în paralel.",
+        "whenToUse": "Pe NVMe/SSD local când vrei să finalizezi rapid prima indexare a unei arhive mari și nu folosești intens sistemul.",
+        "impact": "Viteză maximă; consum ridicat de CPU și I/O (nerecomandat pe HDD-uri NAS în timpul orelor de vârf)."
+      },
+      {
+        "id": "quarantine-dir",
+        "category": "Siguranță",
+        "title": "Folder Carantină (Atomic Move)",
+        "summary": "Directorul dedicat în care Keepio mută duplicatele păstrând structura relativă sub /<batch_id>/<cale>. Folderul de carantină este exclus automat din scanare.",
+        "whenToUse": "Alege un folder aflat pe același disc/volum cu datele scanate, astfel încât mutarea să fie un rename atomic instantaneu. Pe discuri diferite, Keepio copiază + verifică SHA-256 înainte de mutare.",
+        "impact": "Zero ștergere directă; mutare instantanee pe același volum."
+      },
+      {
+        "id": "dry-run",
+        "category": "Review",
+        "title": "Dry-Run (Simulare fără risc)",
+        "summary": "Simulează motorul Auto-Keep pe toate grupurile pending fără a atinge discul sau baza de date și raportează numărul de fișiere, GB eliberați, căile planificate și garanția 0 fișiere din Read-Only.",
+        "whenToUse": "Întotdeauna înainte de a apăsa Apply Auto-Keep pe un job nou sau cu multe grupuri.",
+        "impact": "Risc 0 (read-only), execuție instantanee din SQLite."
+      },
+      {
+        "id": "apply-auto-keep",
+        "category": "Review",
+        "title": "Apply Auto-Keep (Curățare în bloc)",
+        "summary": "Mută toate copiile exacte (SHA-256) marcate QUARANTINE din grupurile pending într-un singur lot de carantină (batch_id), respectând strict Read-Only și Zero Suprascriere.",
+        "whenToUse": "După ce ai verificat rezumatul din Dry-Run și ești mulțumit de regulile de prioritate.",
+        "impact": "Curăță sute sau mii de duplicate exacte într-o singură acțiune reversibilă."
+      },
+      {
+        "id": "resolve-group",
+        "category": "Review",
+        "title": "Resolve (per grup · tasta Enter)",
+        "summary": "Mută în carantină doar copiile marcate QUARANTINE din grupul selectat, păstrând cel puțin un original KEEP (sau toate copiile Read-Only).",
+        "whenToUse": "Când vrei control granular grup cu grup folosind navigarea din tastatură (↑/↓ + Enter).",
+        "impact": "Control maxim; fiecare rezolvare creează un lot auditat cu Undo 1-Click."
+      },
+      {
+        "id": "ignore-pair",
+        "category": "Review",
+        "title": "Ignore Pair (tasta I)",
+        "summary": "Marchează grupul ca ignorat și salvează toate perechile de căi în tabela ignored_pairs din SQLite. La scanările ulterioare, aceste perechi nu vor mai fi propuse ca duplicate.",
+        "whenToUse": "Când ai intenționat același fișier în două locuri (ex: un logo de proiect sau un template folosit în două foldere diferite).",
+        "impact": "Elimină zgomotul din revizuirile viitoare fără a atinge fișierele."
+      },
+      {
+        "id": "undo-restore",
+        "category": "Carantină",
+        "title": "Undo / Restore 1-Click",
+        "summary": "Mută înapoi la calea originală fie un singur fișier, fie un întreg lot din carantină, verificând integritatea SHA-256 pe mutări cross-device și actualizând jurnalul SQLite.",
+        "whenToUse": "Oricând observi că ai nevoie din nou de un fișier mutat în carantină.",
+        "impact": "Reversibilitate completă printr-un singur click."
+      },
+      {
+        "id": "zero-overwrite",
+        "category": "Siguranță",
+        "title": "Zero Suprascriere (_1, _2, _3)",
+        "summary": "Atât la mutarea în carantină, cât și la Restore, dacă la calea destinație există deja un alt fișier, Keepio nu suprascrie niciodată — adaugă sufix numeric incremental (poza_1.jpg, poza_2.jpg) și salvează calea finală reală în quarantine_log.",
+        "whenToUse": "Activ automat și non-dezactivabil în tot motorul Keepio.",
+        "impact": "Elimină complet riscul de a suprascrie un fișier nou creat între timp."
+      },
+      {
+        "id": "incremental-index",
+        "category": "Arhitectură",
+        "title": "Indexare Incrementală & Excluderi OS",
+        "summary": "Compară (path, size, mtime) cu baza de date SQLite WAL: fișierele nemodificate își păstrează hash-urile calculate anterior. Ignoră automat folderele/fișierele de sistem (@eaDir, #recycle, .@__thumb, .DS_Store, Thumbs.db, $RECYCLE.BIN).",
+        "whenToUse": "Activ automat la fiecare rescanare a aceluiași job.",
+        "impact": "Rescanările sunt de 10x–50x mai rapide și evită metadatele interne ale NAS-ului."
+      },
+      {
+        "id": "log-retention",
+        "category": "Jurnal",
+        "title": "Retenție Jurnal de Activitate (7 / 30 / 90 zile)",
+        "summary": "Curăță automat la pornirea serverului și la finalul fiecărui job intrările din activity_logs mai vechi de 7, 30 sau 90 de zile și limitează tabelul la ultimele 10.000 de rânduri. Nu atinge niciodată quarantine_log sau fișierele din carantină.",
+        "whenToUse": "Lasă pe 30 de zile implicit, sau alege 90 de zile dacă rulezi audituri periodice rare pe NAS.",
+        "impact": "Menține baza de date SQLite mică și rapidă fără niciun impact asupra Undo 1-Click."
+      }
+    ],
+    "matrix": [
+      {
+        "id": "silent-readonly",
+        "tags": ["Silent", "Read-Only"],
+        "scenario": "Silent + Sursă de Adevăr (Read-Only)",
+        "outcome": "Scanarea rulează cu 1 worker și pauze scurte I/O (zero impact pe NAS). Toate fișierele din folderul Read-Only sunt marcate garantat KEEP; doar copiile din folderele normale (ex: Incoming) devin eligibile pentru carantină.",
+        "recommendation": "Combinația recomandată implicit pentru arhive NAS (Synology / QNAP / TrueNAS) unde securitatea arhivei principale și stabilitatea discului sunt prioritare."
+      },
+      {
+        "id": "turbo-autokeep",
+        "tags": ["Turbo", "Apply Auto-Keep"],
+        "scenario": "Turbo + Apply Auto-Keep (fără Read-Only)",
+        "outcome": "Hashing paralel pe toate nucleele CPU (cel mai rapid timp total). Auto-Keep păstrează originalul din folderul cu prioritatea cea mai mică (sau cel mai vechi mtime la egalitate) și mută toate celelalte copii exacte într-un singur batch de carantină.",
+        "recommendation": "Ideal pe SSD/NVMe local după ce ai rulat mai întâi Dry-Run pentru a verifica ordinea priorităților."
+      },
+      {
+        "id": "all-readonly",
+        "tags": ["Read-Only (toate)", "Dry-Run"],
+        "scenario": "Toate folderele job-ului sunt bifate Read-Only",
+        "outcome": "Keepio detectează și afișează toate grupurile de duplicate exacte, dar fiecare fișier este marcat KEEP. Dry-Run raportează 0 fișiere de mutat, iar Resolve / Apply Auto-Keep nu va atinge niciun fișier.",
+        "recommendation": "Excelent pentru audit pur (doar raportare) fără niciun risc de mutare. Când ești gata de curățare, debifează Read-Only doar pe folderul de intrare."
+      },
+      {
+        "id": "balanced-priority-ignore",
+        "tags": ["Balanced", "Prioritate", "Ignore Pair"],
+        "scenario": "Balanced + Priorități diferite + Ignore Pair",
+        "outcome": "2 workeri scanează rapid în fundal. Folderul cu prioritate 10 câștigă automat în fața celui cu prioritate 20, iar grupurile marcate cu tasta I (Ignore) dispar definitiv din scanările viitoare.",
+        "recommendation": "Fluxul ideal pentru mentenanță periodică pe un laptop sau workstation de fotografie."
+      },
+      {
+        "id": "collision-restore",
+        "tags": ["Apply Auto-Keep", "Restore 1-Click", "Zero Suprascriere"],
+        "scenario": "Restore 1-Click când între timp a apărut un fișier nou la calea originală",
+        "outcome": "Keepio detectează coliziunea și NU suprascrie fișierul nou. Fișierul restaurat primește automat sufixul _1 (ex: vacanta_1.jpg), iar calea finală reală apare în detaliile lotului din Carantină.",
+        "recommendation": "Nu este nevoie de nicio precauție manuală — Zero Suprascriere protejează atât fișierul nou, cât și pe cel restaurat."
+      },
+      {
+        "id": "pause-resume-scan",
+        "tags": ["Pause / Resume", "SQLite WAL"],
+        "scenario": "Pause / Resume sau Cancel în mijlocul etapei de Hashing",
+        "outcome": "Workerii se opresc curat fără a bloca baza de date. Hash-urile SHA-256 și blake3 deja calculate rămân salvate în SQLite WAL, astfel încât reluarea sau o scanare ulterioară nu recalculează fișierele deja procesate.",
+        "recommendation": "Folosește Pause când vrei să eliberezi complet discul temporar (ex: pentru un backup sau streaming 4K de pe NAS)."
+      }
+    ]
+  }
+}

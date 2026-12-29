@@ -1,0 +1,87 @@
+/* ==========================================================================
+   Keepio Extensible Color Themes
+   To register a new theme, add a [data-theme="<slug>"] token block here
+   and declare its metadata in src/theme/themeRegistry.ts.
+   ========================================================================== */
+
+[data-theme='graphite'] {
+  color-scheme: dark;
+
+  --bg-canvas: #141619;
+  --bg-surface: #1d2025;
+  --bg-elevated: #272b32;
+  --bg-subtle: #2e333b;
+  --bg-hover: rgba(255, 255, 255, 0.055);
+  --bg-active: rgba(125, 168, 255, 0.16);
+  --bg-glass: rgba(29, 32, 37, 0.76);
+  --bg-glass-strong: rgba(29, 32, 37, 0.9);
+  --bg-overlay: rgba(8, 10, 13, 0.66);
+
+  --text-primary: #eceef2;
+  --text-secondary: #9fa7b4;
+  --text-tertiary: #737c8b;
+  --text-on-accent: #ffffff;
+
+  --border-subtle: rgba(236, 238, 242, 0.09);
+  --border-strong: rgba(236, 238, 242, 0.18);
+  --border-focus: rgba(125, 168, 255, 0.52);
+
+  --accent-primary: #5b8def;
+  --accent-primary-hover: #73a0f7;
+  --accent-primary-soft: rgba(91, 141, 239, 0.18);
+
+  --status-success: #45c486;
+  --status-success-soft: rgba(69, 196, 134, 0.16);
+  --status-warning: #e6a23c;
+  --status-warning-soft: rgba(230, 162, 60, 0.16);
+  --status-danger: #f06565;
+  --status-danger-soft: rgba(240, 101, 101, 0.16);
+  --status-info: #68b5f8;
+  --status-info-soft: rgba(104, 181, 248, 0.15);
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-sm: 0 4px 14px rgba(0, 0, 0, 0.38);
+  --shadow-md: 0 14px 36px rgba(0, 0, 0, 0.48);
+  --shadow-lg: 0 26px 64px rgba(0, 0, 0, 0.62);
+}
+
+[data-theme='warm-paper'] {
+  color-scheme: light;
+
+  --bg-canvas: #f6f3ee;
+  --bg-surface: #fdfbf7;
+  --bg-elevated: #ffffff;
+  --bg-subtle: #ede7dc;
+  --bg-hover: rgba(45, 36, 24, 0.045);
+  --bg-active: rgba(180, 83, 9, 0.11);
+  --bg-glass: rgba(253, 251, 247, 0.78);
+  --bg-glass-strong: rgba(253, 251, 247, 0.9);
+  --bg-overlay: rgba(28, 24, 18, 0.36);
+
+  --text-primary: #25201a;
+  --text-secondary: #695f53;
+  --text-tertiary: #8d8274;
+  --text-on-accent: #ffffff;
+
+  --border-subtle: rgba(37, 32, 26, 0.09);
+  --border-strong: rgba(37, 32, 26, 0.17);
+  --border-focus: rgba(180, 83, 9, 0.42);
+
+  --accent-primary: #b45309;
+  --accent-primary-hover: #9a4507;
+  --accent-primary-soft: rgba(180, 83, 9, 0.12);
+
+  --status-success: #247a47;
+  --status-success-soft: rgba(36, 122, 71, 0.12);
+  --status-warning: #b45309;
+  --status-warning-soft: rgba(180, 83, 9, 0.14);
+  --status-danger: #c62828;
+  --status-danger-soft: rgba(198, 40, 40, 0.11);
+  --status-info: #1d649f;
+  --status-info-soft: rgba(29, 100, 159, 0.12);
+
+  --shadow-xs: 0 1px 2px rgba(37, 32, 26, 0.05);
+  --shadow-sm: 0 2px 10px rgba(37, 32, 26, 0.06);
+  --shadow-md: 0 12px 32px rgba(37, 32, 26, 0.09);
+  --shadow-lg: 0 24px 60px rgba(37, 32, 26, 0.15);
+}

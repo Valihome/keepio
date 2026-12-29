@@ -1,0 +1,42 @@
+# ==============================================================================
+# Keepio — Universal Docker Compose (Linux / Windows / macOS / NAS)
+# Copy .env.example to .env and adjust paths before running:
+#   docker compose up -d
+# ==============================================================================
+
+services:
+  keepio:
+    image: ${KEEPIO_IMAGE:-keepio:local}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: keepio
+    restart: unless-stopped
+    ports:
+      - "${KEEPIO_PORT:-8080}:8080"
+    environment:
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      - TZ=${TZ:-UTC}
+      - KEEPIO_BIND_ADDR=0.0.0.0:8080
+      - KEEPIO_DB_PATH=/data/keepio.db
+      - KEEPIO_BROWSE_ROOT=/mnt
+      - KEEPIO_STATIC_DIR=/app/static
+      - KEEPIO_RUNTIME_MODE=docker
+    volumes:
+      # Persistent SQLite WAL database (index, jobs, activity logs, quarantine audit log)
+      - ${KEEPIO_DATA_DIR:-./data}:/data
+
+      # Folders to scan & deduplicate
+      - ${KEEPIO_SCAN_DIR:-./media}:/mnt/media
+
+      # Quarantine folder (Zero Direct Delete + 1-Click Undo).
+      # IMPORTANT (Atomic Instant Move): For instantaneous atomic `rename` moves
+      # without physical file copying, place KEEPIO_QUARANTINE_DIR on the SAME
+      # filesystem / volume as KEEPIO_SCAN_DIR (or mount a shared parent volume
+      # such as /path/to/share:/mnt/share and set quarantine inside /mnt/share/.keepio-quarantine).
+      - ${KEEPIO_QUARANTINE_DIR:-./quarantine}:/mnt/quarantine
+
+      # Optional: Mount a "Source of Truth" archive strictly Read-Only (:ro) at the
+      # Docker level as an extra defense-in-depth layer alongside Keepio's Read-Only toggle:
+      # - ${KEEPIO_ARCHIVE_RO_DIR:-./archive}:/mnt/archive:ro

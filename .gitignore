@@ -1,0 +1,22 @@
+# Rust / Cargo
+/backend/target/
+**/*.rs.bk
+
+# Frontend (Node / Vite)
+/frontend/node_modules/
+/frontend/dist/
+/frontend/.vite/
+*.tsbuildinfo
+
+# SQLite runtime databases & local Docker volumes
+*.db
+*.db-wal
+*.db-shm
+.env
+/data/
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

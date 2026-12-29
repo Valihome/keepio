@@ -1,0 +1,94 @@
+# Keepio — Arhitectură Tehnică (v1.1)
+
+## 1. Principiul „Write Once, Ship Everywhere”
+Aplicația este separată într-un **Core Engine nativ** (un singur binar compilat, zero dependențe de runtime) și o **interfață Web modernă**, împachetate în două distribuții:
+
+| Strat | Tehnologie | Rol |
+| :--- | :--- | :--- |
+| **Core Engine** | **Rust** (Axum + Tokio) | Scanare, hashing, Auto-Throttling, reguli Auto-Keep, API HTTP local |
+| **Persistență** | **SQLite** (embedded, mod `WAL`) | Index incremental, cache hash-uri, grupuri duplicate, jurnal carantină, Ignore Pairs |
+| **Frontend UI** | **React / Svelte + Tailwind CSS** | UI Apple-style, Design Tokens (Teme), Help interactiv, Side-by-Side review |
+| **Ediția Desktop** | **Tauri** | Installer nativ (~15–25 MB) pentru Windows (`.msi`), macOS (`.dmg`), Linux (`.AppImage`/`.deb`) |
+| **Ediția NAS / Server** | **Docker Multi-Arch** (`linux/amd64`, `linux/arm64`) | Container ușor pentru Synology, QNAP, TrueNAS, Unraid, CasaOS, Raspberry Pi |
+
+---
+
+## 2. Arhitectura UI: Design System, Teme & Help Interactiv
+
+### A. Sistem de Teme (CSS Design Tokens)
+* Toate culorile de fundal, suprafețe translucide, borduri, text și accente sunt definite prin variabile CSS semantice (`--bg-canvas`, `--bg-surface`, `--text-primary`, `--accent-primary`, `--border-subtle`) sub atributul `data-theme="light | dark | ..."`.
+* **Default:** `system` (ascultă `prefers-color-scheme`), cu override manual pentru `light` și `dark`.
+* Adăugarea unei teme noi de culoare necesită doar un fișier CSS nou cu valorile token-urilor, fără modificări în componentele UI.
+
+### B. Sistemul de Help & Impact Estimator
+* Conținutul meniului Help este stocat structurat (JSON/Markdown i18n în `ro` și `en`) pe 3 secțiuni:
+  1. **Ghid de pornire rapidă**
+  2. **Referință completă a câmpurilor și funcțiilor** (căutabilă instant)
+  3. **Matricea de Combinații** (explică interacțiunea dintre *Profil Performanță*, *Tip Scanare*, *Prag Similaritate*, *EXIF Merge* și *Read-Only*)
+* În pagina de configurare a unui Job, un **Impact Estimator** determinist calculează în timp real și afișează pe 3 bare simple: **Viteză estimată**, **Încărcare NAS/CPU** și **Nivel de Siguranță**, explicând de ce s-a modificat scorul la fiecare bifă sau slider.
+
+---
+
+## 3. Arhitectura Zero-Freeze (Hardware-Aware Auto-Throttling)
+Pentru a preveni blocarea NAS-ului sau a stației de lucru:
+* **Detecție automată:** Core Engine detectează numărul de nuclee și mediul (container vs. desktop).
+* **Priorități native OS:**
+  * Linux / Docker: `nice -n 19` și `ionice -c 3` (Idle I/O).
+  * Windows: `EcoQoS` / Background I/O priority.
+  * macOS: `QoS Background`.
+* **Control din UI:** 3 profiluri predefinite (**Silent**, **Balanced**, **Turbo**) + butoane **Pause / Resume** persistente.
+* **Consum minim de RAM:** Rezultatele și thumbnail-urile sunt servite paginat din SQLite și cache pe disc, niciodată încărcate integral în memorie.
+
+---
+
+## 4. Pipeline-ul de Scanare (4 Etape Progresive)
+
+1. **Indexare & Diff (Incremental):**
+   * Parcurge directoarele ignorând automat excluderile de OS (`@eaDir`, `#recycle`, `.@__thumb`, `.DS_Store`, `Thumbs.db`, `$RECYCLE.BIN`).
+   * Compară `(path, size, mtime)` cu SQLite; fișierele nemodificate sunt sărite instant.
+2. **Filtru Rapid pentru Duplicate Exacte:**
+   * Grupează fișierele cu `size` identic.
+   * Calculează **Partial Hash** (primii 64 KB + ultimii 64 KB cu `xxHash`/`blake3`).
+   * Calculează **Full SHA-256** doar pentru candidații care trec de hash-ul parțial.
+3. **Amprentare Media (Faza 2 — opțională per Job):**
+   * **Poze:** `pHash` + rezoluție + scor EXIF + scor claritate (Blur Detection).
+   * **Video:** `ffprobe` + 3–5 cadre cheie (`10%`, `30%`, `50%`, `70%`, `90%`).
+   * **Muzică:** `fpcalc` (Chromaprint) + codec/bitrate/tag-uri.
+4. **Grupare & Auto-Keep Engine:**
+   * Aplică prioritatea folderelor (Read-Only Reference > Arhivă > Incoming).
+   * Aplică regulile deterministe per tip de fișier și marchează recomandarea `KEEP` / `QUARANTINE`.
+
+---
+
+## 5. Protocolul de Siguranță & Carantină
+* **Zero Ștergere Directă:** În fluxul de curățare nu se apelează `rm` / `unlink` / `remove_file` pe fișierele utilizatorului; totul se mută controlat în carantină.
+* **Mutare Atomică:** Carantina este plasată pe același volum/filesystem cu datele (acolo unde este posibil), astfel încât mutarea să fie instantanee (`rename` atomic), fără copiere fizică.
+* **Zero Suprascriere (Collision Handling):** La orice mutare (către carantină sau la Restore), dacă fișierul destinație există deja, nu se suprascrie niciodată. Helper-ul `resolve_unique_path(path)` adaugă automat un sufix numeric incremental înainte de extensie (`nume_1.ext`, `nume_2.ext`, `nume_3.ext`), iar calea finală reală rezultată se persistă în `quarantine_log`.
+* **Structură păstrată:** `/quarantine/<batch_id>/<calea_relativa_originala>`.
+* **Audit & Undo:** Fiecare mutare este salvată în tabela `quarantine_log`. Restaurarea (pe fișier sau pe întreg lotul) aplică aceeași regulă Zero Suprascriere și mută fișierul înapoi fără riscul de a suprascrie date noi apărute între timp.
+
+---
+
+## 6. Structura Backend Rust (`backend/`)
+* `src/main.rs` — inițializare `tracing`, configurare din variabile de mediu (`KEEPIO_BIND_ADDR`, `KEEPIO_DB_PATH`, `KEEPIO_BROWSE_ROOT`, `KEEPIO_STATIC_DIR`), SQLite WAL, migrări, Auto-Pruning la pornire și pornire server HTTP Axum.
+* `src/lib.rs` — asamblare `AppState` (inclusiv `ScanManager`), router `/api/v1`, servire statică SPA prin `tower-http::services::ServeDir` (cu fallback pe `index.html` când `KEEPIO_STATIC_DIR` este setat) și middleware CORS pentru originile locale de dezvoltare (`localhost` / `127.0.0.1` / `tauri://localhost`).
+* `src/db/` — deschidere conexiune SQLite cu `PRAGMA` obligatorii (`WAL`, `NORMAL`, `foreign_keys`, `busy_timeout = 5000`), migrări inițiale și repozitorii pentru setări, `jobs`/`job_folders`, `files`/`duplicate_groups`/`ignored_pairs` și `quarantine_batches`/`quarantine_log`.
+* `src/scanner/` — `ScanManager` (control concurență `silent`/`balanced`/`turbo`, Pause/Resume/Cancel, broadcast SSE), pipeline incremental în 3 etape (Indexare & Diff cu excluderi OS -> `blake3` parțial 64KB+64KB -> `SHA-256` complet) și motorul determinist **Auto-Keep**.
+* `src/api/` — handlere REST pentru `/health`, `/settings`, `/jobs` (+ control scanare & SSE `/events`), `/groups` (+ `/dry-run`, `/resolve`, `/ignore`, `/apply-auto-keep`) și `/quarantine` (+ Restore 1-Click pe lot sau per fișier).
+* `src/fs_safe.rs` — utilitare sigure pentru filesystem: `resolve_unique_path(path)` (Zero Suprascriere `_1`, `_2`, `_3`), `move_file_safe` (`rename` atomic pe același disc sau copy + verificare SHA-256 + remove cross-device), excluderi OS și funcții de hashing streaming.
+
+---
+
+## 7. Structura Frontend Web (`frontend/`)
+* Stack: **React 19 + TypeScript + Vite + Tailwind CSS v4** cu proxy `/api` → backend Rust (`127.0.0.1:8080`, `timeout: 0` pentru SSE).
+* `src/styles/tokens.css` & `src/styles/themes/extra-themes.css` — Design Tokens semantici pentru `light`, `dark`, `system` și teme suplimentare extensibile (`graphite`, `warm-paper`).
+* `src/i18n/` — traduceri JSON separate (`ro.json`, `en.json`), detectare automată din browser și sincronizare cu `GET/PATCH /api/v1/settings`.
+* `src/views/` — ecranele conectate la `/api/v1`: Dashboard & Jobs (cu **Impact Estimator live**), Scanare Live (SSE + Pause/Resume/Cancel), Review Duplicate (paginat, **Keyboard-First** `↑`/`↓`/`Enter`/`I`, Dry-Run, Apply Auto-Keep), Carantină & Undo 1-Click, Meniu Help complet (căutare instantanee, dicționar, Matricea de Combinații) și Setări.
+* Detalii complete despre sistemul de teme și Help în `docs/03-UI-AND-HELP.md`.
+
+---
+
+## 8. Împachetare Docker Multi-Arch (`Dockerfile` & `docker-compose.yml`)
+* `Dockerfile` multi-stage (`node:22-alpine` → `rust:1-slim-bookworm` → `debian:bookworm-slim`) compatibil `linux/amd64` și `linux/arm64`, cu `HEALTHCHECK` pe `/api/v1/health`.
+* `docker-entrypoint.sh` non-root cu `PUID`/`PGID` via `gosu` (ajustează permisiunile exclusiv pe `/data`, fără a atinge `/mnt`).
+* `docker-compose.yml` universal + `.env.example` și ghid complet de deployment în `docs/04-DEPLOYMENT-DOCKER.md`.

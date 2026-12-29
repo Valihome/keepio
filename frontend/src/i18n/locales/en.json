@@ -1,0 +1,511 @@
+{
+  "app": {
+    "name": "Keepio",
+    "tagline": "100% Local-First, Zero-Freeze Deduplication",
+    "backendConnected": "Backend connected",
+    "backendOffline": "Backend offline",
+    "cores": "{{count}} cores",
+    "modeDesktop": "Desktop",
+    "modeDocker": "NAS / Docker",
+    "zeroDeleteBadge": "Zero Direct Delete · Quarantine & Undo"
+  },
+  "nav": {
+    "dashboard": "Dashboard & Jobs",
+    "liveScan": "Live Scan",
+    "review": "Duplicate Review",
+    "quarantine": "Quarantine & Undo",
+    "activityLog": "Activity Log",
+    "help": "Help & Guide",
+    "settings": "Settings"
+  },
+  "common": {
+    "save": "Save",
+    "cancel": "Cancel",
+    "create": "Create",
+    "edit": "Edit",
+    "delete": "Delete",
+    "close": "Close",
+    "refresh": "Refresh",
+    "loading": "Loading...",
+    "search": "Search...",
+    "noData": "Nothing to display yet.",
+    "page": "Page {{page}} of {{total}}",
+    "previous": "Previous",
+    "next": "Next",
+    "never": "Never",
+    "files": "{{count}} files",
+    "groups": "{{count}} groups",
+    "retry": "Retry",
+    "selectJob": "Select job",
+    "all": "All",
+    "confirm": "Confirm",
+    "openHelp": "Open in Help"
+  },
+  "status": {
+    "idle": "Idle",
+    "running": "Running",
+    "paused": "Paused",
+    "completed": "Completed",
+    "cancelled": "Cancelled",
+    "failed": "Failed",
+    "pending": "Pending",
+    "resolved": "Resolved",
+    "ignored": "Ignored",
+    "quarantined": "Quarantined",
+    "restored": "Restored",
+    "purged": "Purged"
+  },
+  "profiles": {
+    "silent": "Silent",
+    "silentDesc": "1 worker + I/O pauses · Ideal for NAS & background runs",
+    "balanced": "Balanced",
+    "balancedDesc": "2 parallel workers · Smooth desktop / SSD balance",
+    "turbo": "Turbo",
+    "turboDesc": "All CPU cores · Maximum speed on fast local storage"
+  },
+  "tooltips": {
+    "readOnly": "Source of Truth (Read-Only): Keepio will never move files out of this folder. Every duplicate found here is guaranteed KEEP, while copies in other folders are marked for quarantine.",
+    "priority": "Priority picks the original when no folder is Read-Only. Lower number = higher priority (e.g., 1 beats 10).",
+    "throttleProfile": "Controls Rust engine concurrency and I/O pauses (Zero-Freeze): Silent protects NAS drives, Balanced uses 2 workers, Turbo uses all CPU cores.",
+    "quarantineDir": "Dedicated folder where duplicates are safely moved. Place it on the same volume for instant atomic rename. Keepio never deletes user files directly.",
+    "dryRun": "Simulates Auto-Keep across all pending groups without touching disk or DB. Shows exact file count, reclaimable GB, and guarantees 0 files from Read-Only folders.",
+    "applyAutoKeep": "Moves all QUARANTINE-recommended exact (SHA-256) duplicates into one quarantine batch, enforcing Read-Only and Zero Overwrite (_1, _2, _3). Fully reversible in 1 click.",
+    "ignorePair": "Marks this group as ignored and saves all path pairs into ignored_pairs so future scans never flag them again.",
+    "zeroOverwrite": "Zero Overwrite rule: if a target path (in quarantine or on Restore) already exists, Keepio appends _1, _2, _3 before the extension and never overwrites existing data."
+  },
+  "dashboard": {
+    "title": "Dashboard & Jobs",
+    "subtitle": "Configure scan profiles, mark Source of Truth folders, and run incremental Zero-Freeze scans safely.",
+    "newJob": "New Job",
+    "totalJobs": "Configured jobs",
+    "activeScans": "Active scans",
+    "quarantineBatches": "Quarantine batches",
+    "protectedSpace": "Space in quarantine",
+    "emptyTitle": "No scan jobs yet",
+    "emptyDesc": "Create your first scan profile by selecting the folders to scan and a quarantine folder on the same volume.",
+    "foldersCount": "{{count}} folders",
+    "readOnlyCount": "{{count}} Read-Only",
+    "lastRun": "Last run",
+    "startScan": "Start Scan",
+    "viewLive": "View Live",
+    "reviewDuplicates": "Review",
+    "viewLog": "View Log",
+    "deleteConfirm": "Delete job \"{{name}}\"? No user files on disk will be touched.",
+    "form": {
+      "createTitle": "Create Scan Job",
+      "editTitle": "Edit Job",
+      "nameLabel": "Job name",
+      "namePlaceholder": "e.g. NAS Photo Archive + Incoming",
+      "quarantineLabel": "Quarantine folder",
+      "quarantinePlaceholder": "e.g. C:\\Keepio\\Quarantine or /volume1/keepio-quarantine",
+      "profileLabel": "Performance profile (Zero-Freeze)",
+      "foldersLabel": "Folders to scan",
+      "addFolder": "Add folder",
+      "folderPathPlaceholder": "Absolute folder path (e.g. D:\\Photos\\Archive)",
+      "priorityLabel": "Priority",
+      "readOnlyLabel": "Source of Truth (Read-Only)",
+      "readOnlyShort": "Read-Only",
+      "removeFolder": "Remove folder",
+      "browse": "Browse",
+      "validationName": "Please enter a job name.",
+      "validationQuarantine": "Please enter a quarantine folder path.",
+      "validationFolders": "Add at least one folder with a valid path.",
+      "validationFolderEmpty": "Enter a folder path or remove this row.",
+      "validationDuplicateFolder": "The same folder path is listed more than once.",
+      "validationSummary": "Please fix the highlighted fields before continuing.",
+      "saveChanges": "Save changes",
+      "createJob": "Create job"
+    },
+    "folderPicker": {
+      "title": "Choose a Folder",
+      "subtitle": "Browse your local filesystem or NAS volumes and select the target directory.",
+      "rootLabel": "Drives / Root",
+      "up": "Up",
+      "filterPlaceholder": "Filter subfolders...",
+      "emptyDir": "This folder has no subfolders.",
+      "emptyFilter": "No subfolders match your filter.",
+      "selectedPathLabel": "Current folder",
+      "selectDriveHint": "Select a drive or folder from the list first.",
+      "selectCurrent": "Select this folder"
+    },
+    "estimator": {
+      "title": "Live Impact Estimator",
+      "subtitle": "Instant score based on your profile and folder configuration",
+      "speed": "Estimated Speed",
+      "load": "NAS / CPU Load",
+      "safety": "Safety Level",
+      "low": "Low",
+      "medium": "Moderate",
+      "high": "High",
+      "maximum": "Maximum",
+      "reasonsTitle": "Why this score?",
+      "reasonSilent": "Silent profile caps scanning to 1 worker with 5 ms I/O pauses — zero NAS/HDD stutter, with longer scan time.",
+      "reasonBalanced": "Balanced profile runs 2 parallel workers — smooth compromise between throughput and system responsiveness.",
+      "reasonTurbo": "Turbo profile utilizes all CPU cores ({{cores}}) — fastest on NVMe/SSD, higher CPU and I/O load on NAS.",
+      "reasonReadOnlySome": "{{count}} Source of Truth (Read-Only) folder(s): files inside are guaranteed KEEP, maximizing archive safety.",
+      "reasonReadOnlyAll": "All folders are Read-Only: absolute safety (0 files will be moved automatically), ideal for audit-only runs.",
+      "reasonNoReadOnly": "No Read-Only folder set: Auto-Keep selects the original by lowest priority number and oldest modification date.",
+      "reasonPrioritySpread": "Distinct folder priorities configured — Auto-Keep hierarchy is deterministic and predictable.",
+      "reasonMultiFolders": "Cross-folder scan ({{count}} folders): 3-stage SHA-256 verification and Zero Overwrite Quarantine keep risk at zero."
+    }
+  },
+  "liveScan": {
+    "title": "Live Scan",
+    "subtitle": "Real-time progress over Server-Sent Events (SSE) with Zero-Freeze controls.",
+    "noJobs": "Create a job in Dashboard first to launch a scan.",
+    "sseConnected": "SSE live stream",
+    "sseReconnecting": "Reconnecting SSE...",
+    "sseIdle": "Idle",
+    "stageLabel": "Current stage",
+    "stages": {
+      "idle": "Ready to start",
+      "indexing": "Stage 1 · Incremental Index & Diff",
+      "partial_hashing": "Stage 2a · Partial Hash (blake3 64KB + 64KB)",
+      "full_hashing": "Stage 2b · Full SHA-256 Verification",
+      "auto_keep": "Stage 3 · Grouping & Auto-Keep Engine",
+      "completed": "Scan completed",
+      "paused": "Scan paused",
+      "cancelled": "Scan cancelled",
+      "failed": "Scan failed"
+    },
+    "start": "Start",
+    "pause": "Pause",
+    "resume": "Resume",
+    "cancel": "Cancel",
+    "openReview": "Open Duplicate Review",
+    "filesScanned": "Files scanned",
+    "filesUnchanged": "Skipped (unchanged)",
+    "filesProcessed": "Processed in stage",
+    "errorsSkipped": "Isolated I/O errors",
+    "groupsFound": "Duplicate groups",
+    "progress": "Stage progress",
+    "liveMessage": "Current activity",
+    "noErrorsNote": "No permission or I/O errors encountered.",
+    "errorsIsolatedNote": "Inaccessible files were isolated automatically (status=error) without stopping the scan."
+  },
+  "review": {
+    "title": "Duplicate Review",
+    "subtitle": "Paginated, keyboard-first review with instant Dry-Run simulation.",
+    "noJobs": "No jobs available yet. Create and run a job from Dashboard.",
+    "filterStatus": "Status",
+    "sortBy": "Sort by",
+    "sortSizeDesc": "Reclaimable space (high → low)",
+    "sortSizeAsc": "Reclaimable space (low → high)",
+    "sortCountDesc": "File count (high → low)",
+    "dryRunBtn": "Dry-Run",
+    "applyAutoKeepBtn": "Apply Auto-Keep",
+    "runningDryRun": "Simulating...",
+    "applyingAutoKeep": "Moving to quarantine...",
+    "keyboardHintTitle": "Keyboard shortcuts",
+    "keyNav": "Navigate groups",
+    "keyResolve": "Resolve selected group",
+    "keyIgnore": "Ignore Pair",
+    "emptyTitle": "No duplicate groups match this filter",
+    "emptyDesc": "Run a scan or switch the status filter to inspect resolved or ignored groups.",
+    "groupHeader": "Group #{{id}}",
+    "fileSize": "File size",
+    "reclaimable": "Reclaimable",
+    "copies": "{{count}} identical copies (SHA-256)",
+    "resolveBtn": "Resolve (Quarantine)",
+    "ignoreBtn": "Ignore Pair",
+    "keepBadge": "KEEP",
+    "quarantineBadge": "QUARANTINE",
+    "readOnlyBadge": "Source of Truth · Read-Only",
+    "priorityBadge": "Priority {{priority}}",
+    "modified": "Modified",
+    "noQuarantineTargets": "All files in this group are protected (KEEP / Read-Only).",
+    "dryRunModal": {
+      "title": "Dry-Run Summary (Zero-Risk Simulation)",
+      "subtitle": "No files on disk were moved or modified.",
+      "groupsAffected": "Groups affected",
+      "filesToQuarantine": "Files to quarantine",
+      "filesToKeep": "Files kept (KEEP)",
+      "reclaimableSpace": "Estimated space reclaimed",
+      "readOnlyGuaranteeTitle": "Source of Truth (Read-Only) Guarantee: 0 files touched",
+      "readOnlyGuaranteeDesc": "The Auto-Keep engine excluded 100% of files inside Read-Only folders. Every move enforces Zero Overwrite (_1, _2, _3).",
+      "previewActions": "Planned move preview (first {{count}})",
+      "emptyActions": "No eligible files to move into quarantine.",
+      "proceedApply": "Apply Auto-Keep now"
+    },
+    "applyConfirm": "Move all QUARANTINE-recommended exact duplicates in pending groups into quarantine? This is 100% reversible via 1-Click Undo.",
+    "toastResolved": "Group #{{id}} resolved: {{count}} files moved to quarantine ({{size}}).",
+    "toastIgnored": "Group #{{id}} ignored ({{pairs}} pairs added to exceptions).",
+    "toastApplied": "Auto-Keep applied: {{groups}} groups resolved, {{files}} files quarantined ({{size}}).",
+    "toastNothingToMove": "No eligible files to move into quarantine."
+  },
+  "quarantine": {
+    "title": "Quarantine & 1-Click Undo",
+    "subtitle": "Every moved file retains its relative folder structure and can be restored in one click with Zero Overwrite.",
+    "batchesTitle": "Quarantine batches",
+    "emptyTitle": "Quarantine is empty",
+    "emptyDesc": "No files have been moved yet. Once you Resolve a group or Apply Auto-Keep, batches appear here with 1-Click Restore.",
+    "batchId": "Batch",
+    "createdAt": "Created at",
+    "restoredAt": "Fully restored at",
+    "filesSummary": "{{quarantined}} quarantined · {{restored}} restored",
+    "restoreBatchBtn": "1-Click Restore (Entire Batch)",
+    "restoring": "Restoring...",
+    "restoreItemBtn": "Restore",
+    "batchDetails": "Files in batch",
+    "selectBatchHint": "Select a batch on the left to inspect its files and restore them.",
+    "originalPath": "Original path",
+    "quarantinePath": "Quarantine path",
+    "restoredPath": "Restored to",
+    "collisionRenamed": "Zero Overwrite: auto-suffixed",
+    "toastBatchRestored": "Batch restored: {{count}} files returned safely.",
+    "toastItemRestored": "File safely restored to: {{path}}"
+  },
+  "logs": {
+    "title": "Activity Log",
+    "subtitle": "Clear history of scans, skipped files, quarantine batches, and 1-Click restores.",
+    "filterAll": "All",
+    "filterIssues": "Errors & Warnings Only",
+    "allJobs": "All jobs",
+    "clearBtn": "Clear log",
+    "clearConfirm": "Clear the activity log history? Your files and quarantine batches will not be affected.",
+    "clearedToast": "Activity log cleared ({{count}} entries).",
+    "emptyTitle": "No activity logged yet",
+    "emptyDesc": "Scan runs, isolated I/O errors, quarantine moves, and 1-Click restores will appear here automatically.",
+    "showDetails": "Details",
+    "hideDetails": "Hide details",
+    "levels": {
+      "info": "Info",
+      "success": "Success",
+      "warn": "Warning",
+      "error": "Error"
+    },
+    "categories": {
+      "scan": "Scan",
+      "quarantine": "Quarantine",
+      "restore": "Restore",
+      "system": "System"
+    },
+    "recentIssuesTooltip": "{{count}} warnings / errors in log"
+  },
+  "settings": {
+    "title": "Settings",
+    "subtitle": "Customize appearance, interface language, and default Zero-Freeze profile. Persisted in SQLite.",
+    "appearanceTitle": "Appearance & Themes (Design Tokens)",
+    "appearanceDesc": "Choose System (synced with OS), Light, Dark, or an extensible color theme.",
+    "coreThemes": "Core themes",
+    "extendedThemes": "Extensible themes",
+    "themeNames": {
+      "system": "System (Auto)",
+      "light": "Light",
+      "dark": "Dark",
+      "graphite": "Graphite",
+      "warm-paper": "Warm Paper"
+    },
+    "languageTitle": "Interface language (i18n)",
+    "languageDesc": "Auto-detected from your browser on first visit and synced with the backend.",
+    "langRo": "Română (RO)",
+    "langEn": "English (EN)",
+    "throttleTitle": "Default scan profile",
+    "throttleDesc": "Pre-selected performance profile when creating new jobs.",
+    "retentionTitle": "Activity Log Retention (Auto-Pruning)",
+    "retentionDesc": "Automatically prunes activity_logs entries older than the selected window on server startup and after each job, capping history at the latest 10,000 rows. Quarantine records (quarantine_log) are never touched.",
+    "retentionDays": "{{days}} days",
+    "retentionHint7": "Compact short-term history",
+    "retentionHint30": "Recommended default balance",
+    "retentionHint90": "Extended audit trail for NAS archives",
+    "systemInfoTitle": "System & Backend Info",
+    "savedNotice": "Settings synced with backend.",
+    "syncError": "Applied locally, but failed to sync with backend."
+  },
+  "help": {
+    "title": "Help & Operational Guide",
+    "subtitle": "Complete field dictionary, safety guarantees, and Combination Matrix (\"What happens if...\").",
+    "searchPlaceholder": "Search any setting, profile, rule, or scenario (e.g. Read-Only, Silent, Dry-Run, _1)...",
+    "tabs": {
+      "all": "All topics",
+      "quickstart": "Quick Start",
+      "dictionary": "Field Dictionary",
+      "matrix": "Combination Matrix"
+    },
+    "noResults": "No matches for \"{{query}}\". Try another keyword (e.g. Read-Only, Silent, Dry-Run, Undo).",
+    "whenToUse": "When to use",
+    "impactLabel": "Speed / Safety impact",
+    "combinationOutcome": "Exact behavior",
+    "combinationRecommendation": "Recommendation",
+    "quickstartSteps": [
+      {
+        "step": "1",
+        "title": "Create a Job & mark Sources of Truth",
+        "body": "Add your master archive folders (checked as Read-Only if they must never be touched) alongside incoming/backup folders with higher priority numbers (e.g. 20). Choose a quarantine directory on the same volume."
+      },
+      {
+        "step": "2",
+        "title": "Run the Zero-Freeze Incremental Scan",
+        "body": "Keepio indexes into SQLite WAL and verifies exact duplicates in 3 stages (Size → blake3 64KB+64KB → SHA-256). On NAS drives keep Silent enabled; pause or resume anytime."
+      },
+      {
+        "step": "3",
+        "title": "Preview with Dry-Run & Review via Keyboard",
+        "body": "Click Dry-Run to see exact reclaimable GB and confirmation that 0 Read-Only files are affected. Navigate groups with ↑/↓, press Enter to Resolve or I to Ignore."
+      },
+      {
+        "step": "4",
+        "title": "1-Click Undo from Quarantine",
+        "body": "No user file is ever deleted directly. Visit Quarantine anytime to restore an entire batch or a single file with Zero Overwrite protection (_1, _2, _3)."
+      }
+    ],
+    "dictionary": [
+      {
+        "id": "read-only",
+        "category": "Safety",
+        "title": "Source of Truth (Read-Only)",
+        "summary": "Marks a folder as strictly protected against moving. Every file inside receives KEEP, and the API rejects (400) any attempt to quarantine it.",
+        "whenToUse": "On your curated master archive (e.g. /volume1/Photos/Master) when deduplicating incoming imports or old backups.",
+        "impact": "Maximum safety (0 files touched inside this folder); zero scan speed penalty."
+      },
+      {
+        "id": "priority",
+        "category": "Auto-Keep",
+        "title": "Folder Priority (lower number = higher priority)",
+        "summary": "When duplicates exist across regular (non-Read-Only) folders, Auto-Keep keeps the copy in the lowest priority number (e.g. 10 beats 20). Ties break by oldest modification time (mtime).",
+        "whenToUse": "When scanning a structured archive (priority 10), phone dumps (priority 20), and Downloads (priority 30) together.",
+        "impact": "100% deterministic, predictable selection across thousands of groups."
+      },
+      {
+        "id": "profile-silent",
+        "category": "Performance",
+        "title": "Silent Profile (Zero-Freeze)",
+        "summary": "Limits hashing to 1 concurrent worker and inserts short 5 ms I/O pauses between operations so spinning NAS drives stay responsive.",
+        "whenToUse": "Default choice for NAS devices (Synology, QNAP, TrueNAS), external HDDs, or background desktop runs.",
+        "impact": "Minimal NAS/CPU load, zero stutter; moderate first-scan throughput."
+      },
+      {
+        "id": "profile-balanced",
+        "category": "Performance",
+        "title": "Balanced Profile",
+        "summary": "Runs 2 parallel hashing workers without artificial I/O pauses for a fast yet smooth experience.",
+        "whenToUse": "Desktop/Laptop SSDs or modern NAS units with NVMe cache and 4+ cores.",
+        "impact": "~2x faster than Silent with moderate CPU/I/O load."
+      },
+      {
+        "id": "profile-turbo",
+        "category": "Performance",
+        "title": "Turbo Profile",
+        "summary": "Schedules blake3 and SHA-256 hashing across all available CPU cores in parallel.",
+        "whenToUse": "Fast local NVMe/SSD storage when you want maximum speed during initial archive indexing.",
+        "impact": "Peak throughput; elevated CPU and I/O load (avoid on busy NAS HDDs)."
+      },
+      {
+        "id": "quarantine-dir",
+        "category": "Safety",
+        "title": "Quarantine Folder (Atomic Move)",
+        "summary": "Dedicated destination where duplicates are moved while preserving relative paths under /<batch_id>/<relative_path>. Automatically excluded from scans.",
+        "whenToUse": "Place it on the same disk/volume as scanned data for instant atomic rename. Cross-device moves automatically copy + verify SHA-256 before removing the source.",
+        "impact": "Zero direct deletion; instantaneous moves on the same filesystem."
+      },
+      {
+        "id": "dry-run",
+        "category": "Review",
+        "title": "Dry-Run (Zero-Risk Simulation)",
+        "summary": "Simulates Auto-Keep across all pending groups without modifying disk or DB, reporting file counts, reclaimable GB, planned paths, and the 0 Read-Only files guarantee.",
+        "whenToUse": "Always before running Apply Auto-Keep on a new job or large batch of groups.",
+        "impact": "Zero risk (read-only), runs instantaneously from SQLite."
+      },
+      {
+        "id": "apply-auto-keep",
+        "category": "Review",
+        "title": "Apply Auto-Keep (Batch Cleanup)",
+        "summary": "Moves all QUARANTINE-recommended exact (SHA-256) copies across pending groups into a single quarantine batch_id, enforcing Read-Only and Zero Overwrite.",
+        "whenToUse": "After verifying the Dry-Run summary and confirming your priority rules.",
+        "impact": "Resolves hundreds or thousands of exact duplicates in one reversible operation."
+      },
+      {
+        "id": "resolve-group",
+        "category": "Review",
+        "title": "Resolve (per group · Enter key)",
+        "summary": "Quarantines only the QUARANTINE-recommended files in the focused group while keeping at least one KEEP original (and every Read-Only copy).",
+        "whenToUse": "When reviewing group-by-group using keyboard shortcuts (↑/↓ + Enter).",
+        "impact": "Fine-grained control; every resolution creates an audited batch with 1-Click Undo."
+      },
+      {
+        "id": "ignore-pair",
+        "category": "Review",
+        "title": "Ignore Pair (I key)",
+        "summary": "Marks the group as ignored and persists all canonical path pairs in ignored_pairs so future scans skip them automatically.",
+        "whenToUse": "When intentional copies must coexist (e.g., shared logos or project templates).",
+        "impact": "Keeps future reviews clean without touching any files."
+      },
+      {
+        "id": "undo-restore",
+        "category": "Quarantine",
+        "title": "1-Click Undo / Restore",
+        "summary": "Moves either a single file or an entire quarantine batch back to its original path, verifying SHA-256 on cross-device moves and updating the SQLite audit log.",
+        "whenToUse": "Whenever you want to bring back a quarantined file or revert an entire cleanup run.",
+        "impact": "Instant, full reversibility."
+      },
+      {
+        "id": "zero-overwrite",
+        "category": "Safety",
+        "title": "Zero Overwrite (_1, _2, _3)",
+        "summary": "Both when moving into quarantine and when restoring, if a file already exists at the destination path, Keepio never overwrites it — it appends an incremental numeric suffix (photo_1.jpg, photo_2.jpg) and persists the real final path in quarantine_log.",
+        "whenToUse": "Always active and non-disableable across the entire Keepio engine.",
+        "impact": "Eliminates any risk of overwriting newly created files."
+      },
+      {
+        "id": "incremental-index",
+        "category": "Architecture",
+        "title": "Incremental Index & OS Exclusions",
+        "summary": "Compares (path, size, mtime) against SQLite WAL so unchanged files skip re-hashing. Automatically skips OS/NAS metadata (@eaDir, #recycle, .@__thumb, .DS_Store, Thumbs.db, $RECYCLE.BIN).",
+        "whenToUse": "Automatically active on every re-scan of a job.",
+        "impact": "Re-scans are 10x–50x faster and never pollute results with NAS thumbnails."
+      },
+      {
+        "id": "log-retention",
+        "category": "Activity Log",
+        "title": "Activity Log Retention (7 / 30 / 90 days)",
+        "summary": "Automatically removes activity_logs entries older than 7, 30, or 90 days on server startup and at the end of every job, keeping at most the latest 10,000 rows. Never touches quarantine_log or quarantined files.",
+        "whenToUse": "Keep the 30-day default, or pick 90 days for infrequent NAS maintenance cycles.",
+        "impact": "Keeps SQLite lean and fast with zero impact on 1-Click Undo history."
+      }
+    ],
+    "matrix": [
+      {
+        "id": "silent-readonly",
+        "tags": ["Silent", "Read-Only"],
+        "scenario": "Silent + Source of Truth (Read-Only)",
+        "outcome": "Scans with 1 worker and 5 ms I/O pauses (zero NAS stutter). Every file in the Read-Only folder is locked as KEEP; only copies in non-Read-Only folders (e.g., Incoming) are quarantined.",
+        "recommendation": "Recommended default combination for NAS archives (Synology / QNAP / TrueNAS) where archive safety and smooth disk I/O matter most."
+      },
+      {
+        "id": "turbo-autokeep",
+        "tags": ["Turbo", "Apply Auto-Keep"],
+        "scenario": "Turbo + Apply Auto-Keep (without Read-Only)",
+        "outcome": "Hashes across all CPU cores for peak speed. Auto-Keep preserves the copy in the lowest-priority folder (or oldest mtime on ties) and moves all other exact copies into one quarantine batch.",
+        "recommendation": "Best for local SSD/NVMe drives after verifying the Dry-Run summary first."
+      },
+      {
+        "id": "all-readonly",
+        "tags": ["All Read-Only", "Dry-Run"],
+        "scenario": "Every folder in the job is marked Read-Only",
+        "outcome": "Keepio discovers and lists every exact duplicate group, but marks all items KEEP. Dry-Run reports 0 files to quarantine, and Resolve / Apply Auto-Keep will touch nothing.",
+        "recommendation": "Great for read-only auditing. Uncheck Read-Only on your incoming folder when you are ready to clean up."
+      },
+      {
+        "id": "balanced-priority-ignore",
+        "tags": ["Balanced", "Priority", "Ignore Pair"],
+        "scenario": "Balanced + Distinct Priorities + Ignore Pair",
+        "outcome": "2 workers scan briskly in the background. Priority 10 wins automatically over Priority 20, while groups dismissed with I (Ignore) never reappear on future runs.",
+        "recommendation": "Ideal ongoing maintenance workflow for photo laptops and desktop workstations."
+      },
+      {
+        "id": "collision-restore",
+        "tags": ["Apply Auto-Keep", "1-Click Restore", "Zero Overwrite"],
+        "scenario": "1-Click Restore when a new file already occupies the original path",
+        "outcome": "Keepio detects the collision and NEVER overwrites the new file. The restored file is automatically saved as name_1.ext, and its real restored path is logged in Quarantine details.",
+        "recommendation": "Zero manual action required — Zero Overwrite protects both the new file and the restored copy."
+      },
+      {
+        "id": "pause-resume-scan",
+        "tags": ["Pause / Resume", "SQLite WAL"],
+        "scenario": "Pause / Resume or Cancel mid-hashing",
+        "outcome": "Workers halt cleanly without locking SQLite. All blake3 and SHA-256 hashes computed so far remain persisted in SQLite WAL, so resuming or re-running skips already-hashed unchanged files.",
+        "recommendation": "Use Pause whenever you need full disk bandwidth temporarily (e.g., 4K NAS streaming or backups)."
+      }
+    ]
+  }
+}
