@@ -1,7 +1,14 @@
 export type ThrottleProfile = 'silent' | 'balanced' | 'turbo';
 export type ScanMode = 'exact' | 'media';
 export type ScheduleCron = 'daily' | 'weekly' | 'monthly';
-export type JobStatus = 'idle' | 'running' | 'paused' | 'completed' | 'cancelled' | 'failed';
+export type JobStatus =
+  | 'idle'
+  | 'running'
+  | 'paused'
+  | 'stopping'
+  | 'completed'
+  | 'cancelled'
+  | 'failed';
 export type GroupStatus = 'pending' | 'resolved' | 'ignored';
 export type QuarantineStatus = 'quarantined' | 'restored' | 'purged';
 

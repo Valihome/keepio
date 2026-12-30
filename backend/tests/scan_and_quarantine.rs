@@ -660,7 +660,8 @@ async fn ignore_group_resolve_single_item_restore_and_delete_job_safely() {
 async fn scan_supports_pause_resume_and_cancel() {
     let root = tempdir().expect("create tempdir");
     let db = Database::open_in_memory().expect("in-memory db");
-    let app = build_router(AppState::new(db));
+    let state = AppState::new(db);
+    let app = build_router(state.clone());
 
     let folder = root.path().join("many");
     let quarantine = root.path().join("quarantine");
@@ -723,7 +724,7 @@ async fn scan_supports_pause_resume_and_cancel() {
     let resumed: JobActionResponse = parse_json(&body);
     assert_eq!(resumed.status, "running");
 
-    // Cancel
+    // Cancel returns 200 OK with {"status": "stopping"} immediately without waiting on SQLite
     let (status, body) = send_json(
         &app,
         Method::POST,
@@ -732,9 +733,116 @@ async fn scan_supports_pause_resume_and_cancel() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let cancelled: JobActionResponse = parse_json(&body);
-    assert_eq!(cancelled.status, "cancelled");
+    let stopping: JobActionResponse = parse_json(&body);
+    assert_eq!(stopping.status, "stopping");
 
     let final_job = wait_for_job_terminal_status(&app, &job.id).await;
     assert_eq!(final_job.status, "cancelled");
+
+    // Active cancellation entry in AppState must be released cleanly after stop
+    assert!(!state.scan_manager.is_job_active(&job.id));
+    assert!(
+        !state
+            .active_scan_cancellations
+            .read()
+            .unwrap()
+            .contains_key(&job.id),
+        "Cancellation token must be removed from AppState after scan terminates"
+    );
+
+    // Calling cancel again after scan already stopped returns 409 Conflict cleanly
+    let (status, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/v1/jobs/{}/cancel", job.id),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn cancel_responds_instantly_while_sqlite_is_busy() {
+    let root = tempdir().expect("create tempdir");
+    let db = Database::open_in_memory().expect("in-memory db");
+    let state = AppState::new(db.clone());
+    let app = build_router(state.clone());
+
+    let folder = root.path().join("nas_sim");
+    let quarantine = root.path().join("quarantine");
+    for i in 0..80 {
+        write_file_with_mtime(
+            &folder.join(format!("img_{i:03}.bin")),
+            &vec![0xAAu8; 4096],
+            1_700_000_000 + i as u64,
+        );
+    }
+
+    let (status, body) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/jobs",
+        Some(json!({
+            "name": "Busy SQLite Stop Test",
+            "throttle_profile": "silent",
+            "quarantine_dir": quarantine.to_string_lossy(),
+            "folders": [{ "path": folder.to_string_lossy(), "priority": 1, "is_read_only": false }]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let job: Job = parse_json(&body);
+
+    let (status, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/v1/jobs/{}/start", job.id),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+
+    // Deliberately hold the SQLite connection lock on a blocking thread for 400ms
+    // to simulate heavy DB contention on a slow NAS.
+    let db_blocker = db.clone();
+    let (lock_acquired_tx, lock_acquired_rx) = tokio::sync::oneshot::channel::<()>();
+    let blocker_handle = tokio::task::spawn_blocking(move || {
+        let _ = db_blocker.with_conn(|_conn| {
+            let _ = lock_acquired_tx.send(());
+            std::thread::sleep(Duration::from_millis(400));
+            Ok(())
+        });
+    });
+
+    lock_acquired_rx.await.expect("sqlite lock acquired");
+
+    // Stop MUST respond instantly (<150ms) even while SQLite is completely blocked for 400ms!
+    let start = std::time::Instant::now();
+    let (status, body) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/v1/jobs/{}/cancel", job.id),
+        None,
+    )
+    .await;
+    let elapsed = start.elapsed();
+
+    assert_eq!(status, StatusCode::OK);
+    let resp: JobActionResponse = parse_json(&body);
+    assert_eq!(resp.status, "stopping");
+    assert!(
+        elapsed < Duration::from_millis(150),
+        "Cancel endpoint waited on SQLite instead of returning instantly: elapsed={elapsed:?}"
+    );
+
+    blocker_handle.await.expect("blocker finished");
+
+    let final_job = wait_for_job_terminal_status(&app, &job.id).await;
+    assert_eq!(final_job.status, "cancelled");
+    assert!(!state.scan_manager.is_job_active(&job.id));
+    assert!(!state
+        .active_scan_cancellations
+        .read()
+        .unwrap()
+        .contains_key(&job.id));
 }

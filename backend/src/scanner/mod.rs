@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, mpsc, watch, Semaphore};
@@ -9,15 +10,24 @@ use tokio::task::JoinSet;
 use walkdir::WalkDir;
 
 use crate::db::dedup::{
-    canonical_pair, CandidateFile, FileUpsertOutcome, NewDuplicateGroup, NewDuplicateItem,
+    canonical_pair, CandidateFile, HashBatchResult, IndexedErrorInput, IndexedFileInput,
+    NewDuplicateGroup, NewDuplicateItem,
 };
 use crate::db::jobs::{parse_normalized_extensions, Job};
 use crate::db::{unix_timestamp_secs, Database};
 use crate::error::AppError;
 use crate::fs_safe::{
-    comparable_path, compute_full_sha256, compute_partial_hash, is_excluded_os_name,
-    normalize_path_string,
+    comparable_path, compute_full_sha256_cancellable, compute_partial_hash_cancellable,
+    is_excluded_os_name, normalize_path_string,
 };
+use crate::ScanCancellationMap;
+
+const INDEX_BATCH_SIZE: usize = 64;
+const INDEX_ERROR_LOG_LIMIT_PER_BATCH: usize = 10;
+const HASH_BATCH_SIZE: usize = 32;
+const HASH_ERROR_LOG_LIMIT_PER_BATCH: usize = 10;
+const BATCH_FLUSH_INTERVAL: Duration = Duration::from_millis(200);
+const SSE_EMIT_INTERVAL: Duration = Duration::from_millis(150);
 
 #[derive(Debug, Clone)]
 pub enum ScanTrigger {
@@ -192,25 +202,56 @@ impl ScanEvent {
 
 struct JobControl {
     tx: watch::Sender<ControlState>,
+    cancelled: Arc<AtomicBool>,
 }
 
 impl JobControl {
-    fn new() -> (Self, watch::Receiver<ControlState>) {
+    fn new() -> (Self, watch::Receiver<ControlState>, Arc<AtomicBool>) {
         let (tx, rx) = watch::channel(ControlState::Running);
-        (Self { tx }, rx)
+        let cancelled = Arc::new(AtomicBool::new(false));
+        (
+            Self {
+                tx,
+                cancelled: cancelled.clone(),
+            },
+            rx,
+            cancelled,
+        )
     }
 
     fn current_state(&self) -> ControlState {
+        if self.cancelled.load(Ordering::Acquire) {
+            return ControlState::Cancelled;
+        }
         *self.tx.borrow()
     }
 
     fn set_state(&self, state: ControlState) {
+        if state == ControlState::Cancelled {
+            self.cancelled.store(true, Ordering::SeqCst);
+        }
         let _ = self.tx.send(state);
+    }
+
+    fn cancel_immediately(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        let _ = self.tx.send(ControlState::Cancelled);
     }
 }
 
-async fn wait_if_paused_or_cancelled(rx: &mut watch::Receiver<ControlState>) -> bool {
+#[inline]
+fn is_cancelled(cancel: &AtomicBool, rx: &watch::Receiver<ControlState>) -> bool {
+    cancel.load(Ordering::Relaxed) || *rx.borrow() == ControlState::Cancelled
+}
+
+async fn wait_if_paused_or_cancelled(
+    cancel: &AtomicBool,
+    rx: &mut watch::Receiver<ControlState>,
+) -> bool {
     loop {
+        if cancel.load(Ordering::Relaxed) {
+            return false;
+        }
         let current = *rx.borrow();
         match current {
             ControlState::Running => return true,
@@ -224,30 +265,85 @@ async fn wait_if_paused_or_cancelled(rx: &mut watch::Receiver<ControlState>) -> 
     }
 }
 
-/// Manages active asynchronous scan jobs, pause/resume/cancel coordination,
+async fn wait_for_cancel(cancel: &AtomicBool, rx: &mut watch::Receiver<ControlState>) {
+    loop {
+        if is_cancelled(cancel, rx) {
+            return;
+        }
+        if rx.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
+async fn sleep_cancellable(
+    duration: Duration,
+    cancel: &AtomicBool,
+    rx: &mut watch::Receiver<ControlState>,
+) -> bool {
+    if duration.is_zero() {
+        return !is_cancelled(cancel, rx);
+    }
+    let mut cancel_watch = rx.clone();
+    tokio::select! {
+        biased;
+        _ = wait_for_cancel(cancel, &mut cancel_watch) => false,
+        _ = tokio::time::sleep(duration) => !is_cancelled(cancel, rx),
+    }
+}
+
+/// Manages active asynchronous scan jobs, lock-free pause/resume/cancel coordination,
 /// and live SSE progress broadcasts per job.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct ScanManager {
     inner: Arc<ScanManagerInner>,
 }
 
-#[derive(Default)]
+impl Default for ScanManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 struct ScanManagerInner {
-    active_jobs: Mutex<HashMap<String, Arc<JobControl>>>,
-    channels: Mutex<HashMap<String, broadcast::Sender<ScanEvent>>>,
-    latest_events: Mutex<HashMap<String, ScanEvent>>,
+    cancel_flags: ScanCancellationMap,
+    active_jobs: RwLock<HashMap<String, Arc<JobControl>>>,
+    channels: RwLock<HashMap<String, broadcast::Sender<ScanEvent>>>,
+    latest_events: RwLock<HashMap<String, ScanEvent>>,
+}
+
+struct ActiveJobGuard {
+    manager: ScanManager,
+    job_id: String,
+}
+
+impl Drop for ActiveJobGuard {
+    fn drop(&mut self) {
+        self.manager.remove_active(&self.job_id);
+    }
 }
 
 impl ScanManager {
     pub fn new() -> Self {
-        Self::default()
+        Self::with_cancellation_map(Arc::new(RwLock::new(HashMap::new())))
+    }
+
+    pub fn with_cancellation_map(cancel_flags: ScanCancellationMap) -> Self {
+        Self {
+            inner: Arc::new(ScanManagerInner {
+                cancel_flags,
+                active_jobs: RwLock::new(HashMap::new()),
+                channels: RwLock::new(HashMap::new()),
+                latest_events: RwLock::new(HashMap::new()),
+            }),
+        }
     }
 
     pub fn is_job_active(&self, job_id: &str) -> bool {
         self.inner
             .active_jobs
-            .lock()
-            .expect("active_jobs mutex poisoned")
+            .read()
+            .expect("active_jobs rwlock poisoned")
             .contains_key(job_id)
     }
 
@@ -255,17 +351,27 @@ impl ScanManager {
         let latest = self
             .inner
             .latest_events
-            .lock()
-            .expect("latest_events mutex poisoned")
+            .read()
+            .expect("latest_events rwlock poisoned")
             .get(job_id)
             .cloned();
+
+        if let Some(sender) = self
+            .inner
+            .channels
+            .read()
+            .expect("channels rwlock poisoned")
+            .get(job_id)
+        {
+            return (latest, sender.subscribe());
+        }
 
         let rx = {
             let mut channels = self
                 .inner
                 .channels
-                .lock()
-                .expect("channels mutex poisoned");
+                .write()
+                .expect("channels rwlock poisoned");
             let sender = channels
                 .entry(job_id.to_string())
                 .or_insert_with(|| broadcast::channel(256).0);
@@ -281,21 +387,33 @@ impl ScanManager {
             let mut latest = self
                 .inner
                 .latest_events
-                .lock()
-                .expect("latest_events mutex poisoned");
+                .write()
+                .expect("latest_events rwlock poisoned");
             latest.insert(job_id.clone(), event.clone());
         }
 
         let sender = {
-            let mut channels = self
+            let existing = self
                 .inner
                 .channels
-                .lock()
-                .expect("channels mutex poisoned");
-            channels
-                .entry(job_id)
-                .or_insert_with(|| broadcast::channel(256).0)
-                .clone()
+                .read()
+                .expect("channels rwlock poisoned")
+                .get(&job_id)
+                .cloned();
+            match existing {
+                Some(s) => s,
+                None => {
+                    let mut channels = self
+                        .inner
+                        .channels
+                        .write()
+                        .expect("channels rwlock poisoned");
+                    channels
+                        .entry(job_id)
+                        .or_insert_with(|| broadcast::channel(256).0)
+                        .clone()
+                }
+            }
         };
 
         let _ = sender.send(event);
@@ -346,21 +464,26 @@ impl ScanManager {
         trigger: ScanTrigger,
     ) -> Result<(), AppError> {
         let job_id = job.id.clone();
-        let (control, control_rx) = JobControl::new();
+        let (control, control_rx, cancel_flag) = JobControl::new();
         let control = Arc::new(control);
 
         {
             let mut active = self
                 .inner
                 .active_jobs
-                .lock()
-                .expect("active_jobs mutex poisoned");
+                .write()
+                .expect("active_jobs rwlock poisoned");
             if active.contains_key(&job_id) {
                 return Err(AppError::Conflict(format!(
                     "Job '{job_id}' is already running or paused"
                 )));
             }
             active.insert(job_id.clone(), control);
+            self.inner
+                .cancel_flags
+                .write()
+                .expect("cancel_flags rwlock poisoned")
+                .insert(job_id.clone(), cancel_flag.clone());
         }
 
         let db_for_status = db.clone();
@@ -430,11 +553,20 @@ impl ScanManager {
         }
 
         tokio::spawn(async move {
-            let outcome =
-                run_scan_pipeline(db.clone(), job.clone(), throttle, control_rx, manager.clone())
-                    .await;
+            let guard = ActiveJobGuard {
+                manager: manager.clone(),
+                job_id: job.id.clone(),
+            };
 
-            manager.remove_active(&job.id);
+            let outcome = run_scan_pipeline(
+                db.clone(),
+                job.clone(),
+                throttle,
+                cancel_flag,
+                control_rx,
+                manager.clone(),
+            )
+            .await;
 
             match outcome {
                 Ok(final_event) => {
@@ -468,6 +600,7 @@ impl ScanManager {
                         }
                     })
                     .await;
+                    drop(guard);
                     manager.emit(final_event);
                 }
                 Err(err) => {
@@ -491,6 +624,7 @@ impl ScanManager {
                         }
                     })
                     .await;
+                    drop(guard);
                     manager.emit(ScanEvent {
                         job_id: job.id.clone(),
                         status: "failed".to_string(),
@@ -509,6 +643,39 @@ impl ScanManager {
         });
 
         Ok(())
+    }
+
+    /// Lock-free, instant cancellation signal for an active scan.
+    ///
+    /// Sets the scan's `AtomicBool` cancellation flag and notifies its watch channel
+    /// immediately without touching SQLite or waiting on active I/O. Returns `true` if
+    /// the job was active and cancellation was signalled, or `false` if not active.
+    pub fn request_cancel(&self, job_id: &str) -> bool {
+        let Some(control) = self.get_active(job_id) else {
+            // Also check the shared cancellation map in case a flag exists independently.
+            if let Some(flag) = self
+                .inner
+                .cancel_flags
+                .read()
+                .expect("cancel_flags rwlock poisoned")
+                .get(job_id)
+                .cloned()
+            {
+                flag.store(true, Ordering::SeqCst);
+                return true;
+            }
+            return false;
+        };
+
+        control.cancel_immediately();
+
+        let mut evt = self.latest_or_default(job_id);
+        evt.status = "stopping".to_string();
+        evt.stage = "stopping".to_string();
+        evt.message = Some("Stopping scan...".to_string());
+        evt.timestamp = unix_timestamp_secs();
+        self.emit(evt);
+        true
     }
 
     pub async fn pause_job(&self, db: &Database, job_id: &str) -> Result<(), AppError> {
@@ -584,32 +751,11 @@ impl ScanManager {
         Ok(())
     }
 
-    pub async fn cancel_job(&self, db: &Database, job_id: &str) -> Result<(), AppError> {
-        let control = self.get_active(job_id).ok_or_else(|| {
-            AppError::Conflict(format!("Job '{job_id}' is not currently active"))
-        })?;
-
-        control.set_state(ControlState::Cancelled);
-        let db_clone = db.clone();
-        let jid = job_id.to_string();
-        tokio::task::spawn_blocking(move || db_clone.set_job_status(&jid, "cancelled", false))
-            .await
-            .map_err(|e| AppError::Internal(e.to_string()))??;
-
-        let mut evt = self.latest_or_default(job_id);
-        evt.status = "cancelled".to_string();
-        evt.stage = "cancelled".to_string();
-        evt.message = Some("Scan cancelled by user".to_string());
-        evt.timestamp = unix_timestamp_secs();
-        self.emit(evt);
-        Ok(())
-    }
-
     fn get_active(&self, job_id: &str) -> Option<Arc<JobControl>> {
         self.inner
             .active_jobs
-            .lock()
-            .expect("active_jobs mutex poisoned")
+            .read()
+            .expect("active_jobs rwlock poisoned")
             .get(job_id)
             .cloned()
     }
@@ -617,16 +763,21 @@ impl ScanManager {
     fn remove_active(&self, job_id: &str) {
         self.inner
             .active_jobs
-            .lock()
-            .expect("active_jobs mutex poisoned")
+            .write()
+            .expect("active_jobs rwlock poisoned")
+            .remove(job_id);
+        self.inner
+            .cancel_flags
+            .write()
+            .expect("cancel_flags rwlock poisoned")
             .remove(job_id);
     }
 
     fn latest_or_default(&self, job_id: &str) -> ScanEvent {
         self.inner
             .latest_events
-            .lock()
-            .expect("latest_events mutex poisoned")
+            .read()
+            .expect("latest_events rwlock poisoned")
             .get(job_id)
             .cloned()
             .unwrap_or_else(|| ScanEvent {
@@ -701,51 +852,137 @@ impl ScanProgress {
     }
 }
 
+async fn flush_stage1_batches(
+    db: &Database,
+    job_id: &str,
+    pending_files: &mut Vec<IndexedFileInput>,
+    pending_errors: &mut Vec<IndexedErrorInput>,
+    progress: &mut ScanProgress,
+) -> Result<(), AppError> {
+    if !pending_files.is_empty() {
+        let batch = std::mem::take(pending_files);
+        let db_c = db.clone();
+        let now = unix_timestamp_secs();
+        let (scanned, unchanged) = tokio::task::spawn_blocking(move || {
+            db_c.upsert_indexed_files_batch(&batch, now)
+        })
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))??;
+
+        progress.files_scanned += scanned;
+        progress.files_unchanged += unchanged;
+    }
+
+    if !pending_errors.is_empty() {
+        let batch = std::mem::take(pending_errors);
+        let db_c = db.clone();
+        let jid = job_id.to_string();
+        let now = unix_timestamp_secs();
+        let skipped = tokio::task::spawn_blocking(move || {
+            db_c.record_file_errors_batch(&jid, &batch, now, INDEX_ERROR_LOG_LIMIT_PER_BATCH)
+        })
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))??;
+
+        progress.errors_skipped += skipped;
+    }
+
+    Ok(())
+}
+
 async fn run_scan_pipeline(
     db: Database,
     job: Job,
     throttle: ThrottleConfig,
+    cancel_flag: Arc<AtomicBool>,
     mut control_rx: watch::Receiver<ControlState>,
     manager: ScanManager,
 ) -> Result<ScanEvent, AppError> {
     let mut progress = ScanProgress::new(job.id.clone());
+    if is_cancelled(&cancel_flag, &control_rx) {
+        progress.stage = "cancelled".to_string();
+        return Ok(progress.to_event(
+            "cancelled",
+            Some("Scan cancelled before indexing".to_string()),
+        ));
+    }
     manager.emit(progress.to_event("running", Some("Starting incremental index".to_string())));
 
     let folder_ids: Vec<i64> = job.folders.iter().map(|f| f.id).collect();
-    let quarantine_cmp = comparable_path(Path::new(&job.quarantine_dir));
+    let quarantine_path = PathBuf::from(&job.quarantine_dir);
+    let quarantine_cmp = tokio::task::spawn_blocking(move || comparable_path(&quarantine_path))
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
     let file_filter = FileFilter::from_job(&job);
     let mut seen_paths: HashSet<String> = HashSet::new();
 
     // =========================================================================
     // Stage 1: Incremental Indexing & Diff
     // =========================================================================
+    let mut pending_files: Vec<IndexedFileInput> = Vec::with_capacity(INDEX_BATCH_SIZE);
+    let mut pending_errors: Vec<IndexedErrorInput> = Vec::with_capacity(INDEX_BATCH_SIZE);
+    let mut last_flush = Instant::now();
+    let mut last_emit = Instant::now();
+
     for folder in &job.folders {
-        if !wait_if_paused_or_cancelled(&mut control_rx).await {
+        if !wait_if_paused_or_cancelled(&cancel_flag, &mut control_rx).await {
             progress.stage = "cancelled".to_string();
-            return Ok(progress.to_event("cancelled", Some("Scan cancelled during indexing".to_string())));
+            return Ok(progress.to_event(
+                "cancelled",
+                Some("Scan cancelled during indexing".to_string()),
+            ));
         }
 
         let folder_id = folder.id;
         let folder_path = PathBuf::from(&folder.path);
         let q_cmp = quarantine_cmp.clone();
         let filter_c = file_filter.clone();
-        let (tx, mut rx) = mpsc::channel::<WalkMessage>(128);
+        let cancel_for_walker = cancel_flag.clone();
+        let (tx, mut rx) = mpsc::channel::<WalkMessage>(256);
 
         let walker_handle = tokio::task::spawn_blocking(move || {
-            walk_folder(folder_id, &folder_path, &q_cmp, &filter_c, tx);
+            walk_folder(folder_id, &folder_path, &q_cmp, &filter_c, cancel_for_walker, tx);
         });
 
-        while let Some(msg) = rx.recv().await {
-            if !wait_if_paused_or_cancelled(&mut control_rx).await {
+        loop {
+            if !wait_if_paused_or_cancelled(&cancel_flag, &mut control_rx).await {
                 drop(rx);
-                let _ = walker_handle.await;
                 progress.stage = "cancelled".to_string();
-                return Ok(
-                    progress.to_event("cancelled", Some("Scan cancelled during indexing".to_string()))
-                );
+                return Ok(progress.to_event(
+                    "cancelled",
+                    Some("Scan cancelled during indexing".to_string()),
+                ));
             }
 
-            let now = unix_timestamp_secs();
+            let mut cancel_watch = control_rx.clone();
+            let maybe_msg = tokio::select! {
+                biased;
+                _ = wait_for_cancel(&cancel_flag, &mut cancel_watch) => {
+                    // Drop rx immediately so walk_folder exits on its next send/check
+                    // without blocking cancellation on slow NAS syscalls.
+                    drop(rx);
+                    progress.stage = "cancelled".to_string();
+                    return Ok(progress.to_event(
+                        "cancelled",
+                        Some("Scan cancelled during indexing".to_string()),
+                    ));
+                }
+                msg = rx.recv() => msg,
+            };
+
+            let Some(msg) = maybe_msg else {
+                break;
+            };
+
+            if !wait_if_paused_or_cancelled(&cancel_flag, &mut control_rx).await {
+                drop(rx);
+                progress.stage = "cancelled".to_string();
+                return Ok(progress.to_event(
+                    "cancelled",
+                    Some("Scan cancelled during indexing".to_string()),
+                ));
+            }
+
             match msg {
                 WalkMessage::File {
                     folder_id,
@@ -754,18 +991,12 @@ async fn run_scan_pipeline(
                     mtime,
                 } => {
                     seen_paths.insert(path.clone());
-                    let db_c = db.clone();
-                    let p_c = path.clone();
-                    let outcome = tokio::task::spawn_blocking(move || {
-                        db_c.upsert_indexed_file(folder_id, &p_c, size, mtime, now)
-                    })
-                    .await
-                    .map_err(|e| AppError::Internal(e.to_string()))??;
-
-                    progress.files_scanned += 1;
-                    if matches!(outcome, FileUpsertOutcome::Unchanged { .. }) {
-                        progress.files_unchanged += 1;
-                    }
+                    pending_files.push(IndexedFileInput {
+                        folder_id,
+                        path,
+                        size,
+                        mtime,
+                    });
                 }
                 WalkMessage::Error {
                     folder_id,
@@ -773,54 +1004,107 @@ async fn run_scan_pipeline(
                     error,
                 } => {
                     seen_paths.insert(path.clone());
-                    let db_c = db.clone();
-                    let jid = job.id.clone();
-                    let p_c = path.clone();
-                    let err_c = error.clone();
-                    let _ = tokio::task::spawn_blocking(move || {
-                        let _ = db_c.record_file_error(folder_id, &p_c, &err_c, now);
-                        let details = format!("Cale: {p_c}\nEroare: {err_c}");
-                        db_c.log_activity(
-                            Some(&jid),
-                            "warn",
-                            "scan",
-                            "Fișier sau folder sărit la indexare (permisiuni / I/O)",
-                            Some(&details),
-                        );
-                    })
-                    .await;
-                    progress.errors_skipped += 1;
+                    pending_errors.push(IndexedErrorInput {
+                        folder_id,
+                        path,
+                        error,
+                    });
                 }
             }
 
-            if progress.files_scanned <= 50 || progress.files_scanned.is_multiple_of(25) {
-                manager.emit(progress.to_event("running", None));
+            let should_flush = pending_files.len() >= INDEX_BATCH_SIZE
+                || pending_errors.len() >= INDEX_BATCH_SIZE
+                || last_flush.elapsed() >= BATCH_FLUSH_INTERVAL;
+
+            if should_flush {
+                flush_stage1_batches(
+                    &db,
+                    &job.id,
+                    &mut pending_files,
+                    &mut pending_errors,
+                    &mut progress,
+                )
+                .await?;
+                last_flush = Instant::now();
+
+                if last_emit.elapsed() >= SSE_EMIT_INTERVAL {
+                    manager.emit(progress.to_event("running", None));
+                    last_emit = Instant::now();
+                }
             }
 
-            if !throttle.io_pause.is_zero() {
-                tokio::time::sleep(throttle.io_pause).await;
+            if !sleep_cancellable(throttle.io_pause, &cancel_flag, &mut control_rx).await {
+                drop(rx);
+                progress.stage = "cancelled".to_string();
+                return Ok(progress.to_event(
+                    "cancelled",
+                    Some("Scan cancelled during indexing".to_string()),
+                ));
             }
         }
+
+        // Flush remaining buffered items from this folder before awaiting walker completion.
+        if is_cancelled(&cancel_flag, &control_rx) {
+            progress.stage = "cancelled".to_string();
+            return Ok(progress.to_event(
+                "cancelled",
+                Some("Scan cancelled during indexing".to_string()),
+            ));
+        }
+
+        flush_stage1_batches(
+            &db,
+            &job.id,
+            &mut pending_files,
+            &mut pending_errors,
+            &mut progress,
+        )
+        .await?;
+        last_flush = Instant::now();
+        manager.emit(progress.to_event("running", None));
+        last_emit = Instant::now();
 
         let _ = walker_handle.await;
     }
 
     // Prune files that no longer exist on disk within this job's folders.
+    if !wait_if_paused_or_cancelled(&cancel_flag, &mut control_rx).await {
+        progress.stage = "cancelled".to_string();
+        return Ok(progress.to_event(
+            "cancelled",
+            Some("Scan cancelled before pruning stale entries".to_string()),
+        ));
+    }
+
     {
         let db_c = db.clone();
         let fids = folder_ids.clone();
         let seen = seen_paths;
-        tokio::task::spawn_blocking(move || db_c.prune_missing_files_for_folders(&fids, &seen))
-            .await
-            .map_err(|e| AppError::Internal(e.to_string()))??;
+        let cancel_c = cancel_flag.clone();
+        let pruned = tokio::task::spawn_blocking(move || {
+            db_c.prune_missing_files_for_folders_cancellable(&fids, &seen, &cancel_c)
+        })
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))??;
+
+        if pruned.is_none() || is_cancelled(&cancel_flag, &control_rx) {
+            progress.stage = "cancelled".to_string();
+            return Ok(progress.to_event(
+                "cancelled",
+                Some("Scan cancelled during indexing cleanup".to_string()),
+            ));
+        }
     }
 
     // =========================================================================
     // Stage 2a: Size Grouping -> Partial Hash (blake3: first 64KB + last 64KB)
     // =========================================================================
-    if !wait_if_paused_or_cancelled(&mut control_rx).await {
+    if !wait_if_paused_or_cancelled(&cancel_flag, &mut control_rx).await {
         progress.stage = "cancelled".to_string();
-        return Ok(progress.to_event("cancelled", Some("Scan cancelled before partial hashing".to_string())));
+        return Ok(progress.to_event(
+            "cancelled",
+            Some("Scan cancelled before partial hashing".to_string()),
+        ));
     }
 
     let partial_targets = {
@@ -830,6 +1114,14 @@ async fn run_scan_pipeline(
             .await
             .map_err(|e| AppError::Internal(e.to_string()))??
     };
+
+    if is_cancelled(&cancel_flag, &control_rx) {
+        progress.stage = "cancelled".to_string();
+        return Ok(progress.to_event(
+            "cancelled",
+            Some("Scan cancelled before partial hashing".to_string()),
+        ));
+    }
 
     progress.stage = "partial_hashing".to_string();
     progress.files_processed = 0;
@@ -841,6 +1133,7 @@ async fn run_scan_pipeline(
         partial_targets,
         HashKind::Partial,
         throttle,
+        &cancel_flag,
         &mut control_rx,
         &mut progress,
         &manager,
@@ -848,15 +1141,21 @@ async fn run_scan_pipeline(
     .await?
     {
         progress.stage = "cancelled".to_string();
-        return Ok(progress.to_event("cancelled", Some("Scan cancelled during partial hashing".to_string())));
+        return Ok(progress.to_event(
+            "cancelled",
+            Some("Scan cancelled during partial hashing".to_string()),
+        ));
     }
 
     // =========================================================================
     // Stage 2b: Partial Hash Candidates -> Full SHA-256
     // =========================================================================
-    if !wait_if_paused_or_cancelled(&mut control_rx).await {
+    if !wait_if_paused_or_cancelled(&cancel_flag, &mut control_rx).await {
         progress.stage = "cancelled".to_string();
-        return Ok(progress.to_event("cancelled", Some("Scan cancelled before full hashing".to_string())));
+        return Ok(progress.to_event(
+            "cancelled",
+            Some("Scan cancelled before full hashing".to_string()),
+        ));
     }
 
     let full_targets = {
@@ -866,6 +1165,14 @@ async fn run_scan_pipeline(
             .await
             .map_err(|e| AppError::Internal(e.to_string()))??
     };
+
+    if is_cancelled(&cancel_flag, &control_rx) {
+        progress.stage = "cancelled".to_string();
+        return Ok(progress.to_event(
+            "cancelled",
+            Some("Scan cancelled before full hashing".to_string()),
+        ));
+    }
 
     progress.stage = "full_hashing".to_string();
     progress.files_processed = 0;
@@ -877,6 +1184,7 @@ async fn run_scan_pipeline(
         full_targets,
         HashKind::FullSha256,
         throttle,
+        &cancel_flag,
         &mut control_rx,
         &mut progress,
         &manager,
@@ -884,32 +1192,61 @@ async fn run_scan_pipeline(
     .await?
     {
         progress.stage = "cancelled".to_string();
-        return Ok(progress.to_event("cancelled", Some("Scan cancelled during full hashing".to_string())));
+        return Ok(progress.to_event(
+            "cancelled",
+            Some("Scan cancelled during full hashing".to_string()),
+        ));
     }
 
     // =========================================================================
     // Stage 3: Auto-Keep Engine
     // =========================================================================
-    if !wait_if_paused_or_cancelled(&mut control_rx).await {
+    if !wait_if_paused_or_cancelled(&cancel_flag, &mut control_rx).await {
         progress.stage = "cancelled".to_string();
-        return Ok(progress.to_event("cancelled", Some("Scan cancelled before Auto-Keep".to_string())));
+        return Ok(progress.to_event(
+            "cancelled",
+            Some("Scan cancelled before Auto-Keep".to_string()),
+        ));
     }
 
     progress.stage = "auto_keep".to_string();
     manager.emit(progress.to_event("running", Some("Evaluating Auto-Keep rules".to_string())));
 
-    let groups_count = {
+    let groups_count_opt = {
         let db_c = db.clone();
         let fids = folder_ids.clone();
         let job_id = job.id.clone();
-        tokio::task::spawn_blocking(move || -> Result<usize, rusqlite::Error> {
+        let cancel_c = cancel_flag.clone();
+        tokio::task::spawn_blocking(move || -> Result<Option<usize>, rusqlite::Error> {
+            if cancel_c.load(Ordering::Relaxed) {
+                return Ok(None);
+            }
             let candidates = db_c.list_exact_duplicate_candidates(&fids)?;
+            if cancel_c.load(Ordering::Relaxed) {
+                return Ok(None);
+            }
             let ignored = db_c.load_ignored_pairs()?;
-            let groups = build_auto_keep_groups(candidates, &ignored);
-            db_c.replace_pending_duplicate_groups(&job_id, &groups)
+            let Some(groups) =
+                build_auto_keep_groups_cancellable(candidates, &ignored, &cancel_c)
+            else {
+                return Ok(None);
+            };
+            if cancel_c.load(Ordering::Relaxed) {
+                return Ok(None);
+            }
+            let count = db_c.replace_pending_duplicate_groups(&job_id, &groups)?;
+            Ok(Some(count))
         })
         .await
         .map_err(|e| AppError::Internal(e.to_string()))??
+    };
+
+    let Some(groups_count) = groups_count_opt else {
+        progress.stage = "cancelled".to_string();
+        return Ok(progress.to_event(
+            "cancelled",
+            Some("Scan cancelled during Auto-Keep grouping".to_string()),
+        ));
     };
 
     progress.groups_found = groups_count as u64;
@@ -926,11 +1263,75 @@ enum HashKind {
     FullSha256,
 }
 
+enum HashWorkerOutcome {
+    Computed(String),
+    Failed(String),
+    Cancelled,
+}
+
+async fn flush_hash_batch(
+    db: &Database,
+    kind: HashKind,
+    pending: &mut Vec<HashBatchResult>,
+    progress: &mut ScanProgress,
+) -> Result<(), AppError> {
+    if pending.is_empty() {
+        return Ok(());
+    }
+
+    let batch = std::mem::take(pending);
+    let db_c = db.clone();
+    let jid = progress.job_id.clone();
+    let is_full = matches!(kind, HashKind::FullSha256);
+
+    let (processed, errors) = tokio::task::spawn_blocking(move || {
+        db_c.apply_hash_results_batch(&jid, is_full, &batch, HASH_ERROR_LOG_LIMIT_PER_BATCH)
+    })
+    .await
+    .map_err(|e| AppError::Internal(e.to_string()))??;
+
+    progress.files_processed += processed;
+    progress.errors_skipped += errors;
+    Ok(())
+}
+
+fn push_hash_join_result(
+    join_result: Result<(i64, String, HashWorkerOutcome), tokio::task::JoinError>,
+    pending: &mut Vec<HashBatchResult>,
+    progress: &mut ScanProgress,
+) {
+    match join_result {
+        Ok((file_id, path, HashWorkerOutcome::Computed(hash))) => {
+            pending.push(HashBatchResult {
+                file_id,
+                path,
+                outcome: Ok(hash),
+            });
+        }
+        Ok((file_id, path, HashWorkerOutcome::Failed(err_msg))) => {
+            tracing::warn!(file_id, path = %path, error = %err_msg, "File hashing error isolated");
+            pending.push(HashBatchResult {
+                file_id,
+                path,
+                outcome: Err(err_msg),
+            });
+        }
+        Ok((_, _, HashWorkerOutcome::Cancelled)) => {}
+        Err(err) if err.is_cancelled() => {}
+        Err(err) => {
+            tracing::warn!(error = %err, "Hashing task join failed");
+            progress.errors_skipped += 1;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn hash_candidates(
     db: &Database,
     targets: Vec<(i64, String)>,
     kind: HashKind,
     throttle: ThrottleConfig,
+    cancel_flag: &Arc<AtomicBool>,
     control_rx: &mut watch::Receiver<ControlState>,
     progress: &mut ScanProgress,
     manager: &ScanManager,
@@ -940,109 +1341,114 @@ async fn hash_candidates(
     }
 
     let semaphore = Arc::new(Semaphore::new(throttle.concurrency.max(1)));
-    let mut join_set: JoinSet<(i64, String, Result<String, String>)> = JoinSet::new();
+    let mut join_set: JoinSet<(i64, String, HashWorkerOutcome)> = JoinSet::new();
+    let mut pending_results: Vec<HashBatchResult> = Vec::with_capacity(HASH_BATCH_SIZE);
+    let mut last_flush = Instant::now();
+    let mut last_emit = Instant::now();
 
     for (file_id, path) in targets {
-        if !wait_if_paused_or_cancelled(control_rx).await {
+        if !wait_if_paused_or_cancelled(cancel_flag, control_rx).await {
             join_set.abort_all();
             return Ok(false);
         }
 
         // Drain any already-completed tasks first to keep memory flat and events live.
         while let Some(res) = join_set.try_join_next() {
-            handle_hash_result(db, kind, res, progress).await?;
-            manager.emit(progress.to_event("running", None));
+            push_hash_join_result(res, &mut pending_results, progress);
         }
 
-        let permit = semaphore
-            .clone()
-            .acquire_owned()
-            .await
-            .map_err(|e| AppError::Internal(e.to_string()))?;
+        if pending_results.len() >= HASH_BATCH_SIZE || last_flush.elapsed() >= BATCH_FLUSH_INTERVAL {
+            flush_hash_batch(db, kind, &mut pending_results, progress).await?;
+            last_flush = Instant::now();
+            if last_emit.elapsed() >= SSE_EMIT_INTERVAL {
+                manager.emit(progress.to_event("running", None));
+                last_emit = Instant::now();
+            }
+        }
+
+        let mut cancel_watch = control_rx.clone();
+        let permit = tokio::select! {
+            biased;
+            _ = wait_for_cancel(cancel_flag, &mut cancel_watch) => {
+                join_set.abort_all();
+                return Ok(false);
+            }
+            acquired = semaphore.clone().acquire_owned() => {
+                acquired.map_err(|e| AppError::Internal(e.to_string()))?
+            }
+        };
 
         let pause = throttle.io_pause;
+        let cancel_for_worker = cancel_flag.clone();
+        let mut cancel_watch_task = control_rx.clone();
         join_set.spawn(async move {
             let _permit = permit;
             let path_for_hash = path.clone();
+            let cancel_blocking = cancel_for_worker.clone();
             let hash_res = tokio::task::spawn_blocking(move || match kind {
-                HashKind::Partial => compute_partial_hash(Path::new(&path_for_hash)),
-                HashKind::FullSha256 => compute_full_sha256(Path::new(&path_for_hash)),
+                HashKind::Partial => {
+                    compute_partial_hash_cancellable(Path::new(&path_for_hash), &cancel_blocking)
+                }
+                HashKind::FullSha256 => {
+                    compute_full_sha256_cancellable(Path::new(&path_for_hash), &cancel_blocking)
+                }
             })
             .await;
 
-            if !pause.is_zero() {
-                tokio::time::sleep(pause).await;
+            if !pause.is_zero() && !cancel_for_worker.load(Ordering::Relaxed) {
+                let _ = sleep_cancellable(pause, &cancel_for_worker, &mut cancel_watch_task).await;
             }
 
             let mapped = match hash_res {
-                Ok(Ok(h)) => Ok(h),
-                Ok(Err(io_err)) => Err(io_err.to_string()),
-                Err(join_err) => Err(join_err.to_string()),
+                Ok(Ok(Some(h))) => HashWorkerOutcome::Computed(h),
+                Ok(Ok(None)) => HashWorkerOutcome::Cancelled,
+                Ok(Err(io_err)) => HashWorkerOutcome::Failed(io_err.to_string()),
+                Err(join_err) => HashWorkerOutcome::Failed(join_err.to_string()),
             };
             (file_id, path, mapped)
         });
     }
 
-    while let Some(res) = join_set.join_next().await {
-        if !wait_if_paused_or_cancelled(control_rx).await {
+    loop {
+        if !wait_if_paused_or_cancelled(cancel_flag, control_rx).await {
             join_set.abort_all();
             return Ok(false);
         }
-        handle_hash_result(db, kind, res, progress).await?;
-        manager.emit(progress.to_event("running", None));
+
+        let mut cancel_watch = control_rx.clone();
+        let next_res = tokio::select! {
+            biased;
+            _ = wait_for_cancel(cancel_flag, &mut cancel_watch) => {
+                join_set.abort_all();
+                return Ok(false);
+            }
+            res = join_set.join_next() => res,
+        };
+
+        let Some(res) = next_res else {
+            break;
+        };
+
+        push_hash_join_result(res, &mut pending_results, progress);
+
+        if pending_results.len() >= HASH_BATCH_SIZE || last_flush.elapsed() >= BATCH_FLUSH_INTERVAL {
+            flush_hash_batch(db, kind, &mut pending_results, progress).await?;
+            last_flush = Instant::now();
+            if last_emit.elapsed() >= SSE_EMIT_INTERVAL {
+                manager.emit(progress.to_event("running", None));
+                last_emit = Instant::now();
+            }
+        }
     }
+
+    if is_cancelled(cancel_flag, control_rx) {
+        return Ok(false);
+    }
+
+    flush_hash_batch(db, kind, &mut pending_results, progress).await?;
+    manager.emit(progress.to_event("running", None));
 
     Ok(true)
-}
-
-async fn handle_hash_result(
-    db: &Database,
-    kind: HashKind,
-    join_result: Result<(i64, String, Result<String, String>), tokio::task::JoinError>,
-    progress: &mut ScanProgress,
-) -> Result<(), AppError> {
-    let (file_id, path, outcome) = match join_result {
-        Ok(triple) => triple,
-        Err(err) => {
-            tracing::warn!(error = %err, "Hashing task join failed");
-            progress.errors_skipped += 1;
-            return Ok(());
-        }
-    };
-
-    let db_c = db.clone();
-    match outcome {
-        Ok(hash) => {
-            tokio::task::spawn_blocking(move || match kind {
-                HashKind::Partial => db_c.set_file_partial_hash(file_id, &hash),
-                HashKind::FullSha256 => db_c.set_file_full_hash(file_id, &hash),
-            })
-            .await
-            .map_err(|e| AppError::Internal(e.to_string()))??;
-            progress.files_processed += 1;
-        }
-        Err(err_msg) => {
-            tracing::warn!(file_id, path = %path, error = %err_msg, "File hashing error isolated");
-            let jid = progress.job_id.clone();
-            tokio::task::spawn_blocking(move || {
-                let res = db_c.mark_file_error_by_id(file_id, &err_msg);
-                let details = format!("Cale: {path}\nEroare: {err_msg}");
-                db_c.log_activity(
-                    Some(&jid),
-                    "error",
-                    "scan",
-                    "Fișier sărit la hashing (inaccesibil sau corupt)",
-                    Some(&details),
-                );
-                res
-            })
-            .await
-            .map_err(|e| AppError::Internal(e.to_string()))??;
-            progress.errors_skipped += 1;
-        }
-    }
-
-    Ok(())
 }
 
 /// Deterministic Auto-Keep Engine:
@@ -1055,8 +1461,23 @@ pub fn build_auto_keep_groups(
     candidates: Vec<CandidateFile>,
     ignored_pairs: &HashSet<(String, String)>,
 ) -> Vec<NewDuplicateGroup> {
+    let never_cancelled = AtomicBool::new(false);
+    build_auto_keep_groups_cancellable(candidates, ignored_pairs, &never_cancelled)
+        .unwrap_or_default()
+}
+
+/// Cancellable variant of `build_auto_keep_groups` that checks `cancel` on every
+/// candidate and group iteration, returning `None` immediately when cancelled.
+pub fn build_auto_keep_groups_cancellable(
+    candidates: Vec<CandidateFile>,
+    ignored_pairs: &HashSet<(String, String)>,
+    cancel: &AtomicBool,
+) -> Option<Vec<NewDuplicateGroup>> {
     let mut by_hash: BTreeMap<(i64, String), Vec<CandidateFile>> = BTreeMap::new();
     for file in candidates {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
         by_hash
             .entry((file.size, file.full_hash.clone()))
             .or_default()
@@ -1066,6 +1487,9 @@ pub fn build_auto_keep_groups(
     let mut groups = Vec::new();
 
     for ((file_size, full_hash), mut files) in by_hash {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
         if files.len() < 2 {
             continue;
         }
@@ -1134,7 +1558,7 @@ pub fn build_auto_keep_groups(
         });
     }
 
-    groups
+    Some(groups)
 }
 
 fn walk_folder(
@@ -1142,8 +1566,13 @@ fn walk_folder(
     folder_path: &Path,
     quarantine_cmp: &Path,
     filter: &FileFilter,
+    cancel: Arc<AtomicBool>,
     tx: mpsc::Sender<WalkMessage>,
 ) {
+    if cancel.load(Ordering::Relaxed) {
+        return;
+    }
+
     if !folder_path.exists() {
         let _ = tx.blocking_send(WalkMessage::Error {
             folder_id,
@@ -1153,10 +1582,14 @@ fn walk_folder(
         return;
     }
 
+    let cancel_filter = cancel.clone();
     let walker = WalkDir::new(folder_path)
         .follow_links(false)
         .into_iter()
-        .filter_entry(|entry| {
+        .filter_entry(move |entry| {
+            if cancel_filter.load(Ordering::Relaxed) {
+                return false;
+            }
             if entry.depth() == 0 {
                 return true;
             }
@@ -1165,14 +1598,20 @@ fn walk_folder(
                     return false;
                 }
             }
-            let entry_cmp = comparable_path(entry.path());
-            if entry_cmp.starts_with(quarantine_cmp) {
-                return false;
+            if entry.file_type().is_dir() {
+                let entry_cmp = comparable_path(entry.path());
+                if entry_cmp.starts_with(quarantine_cmp) {
+                    return false;
+                }
             }
             true
         });
 
     for entry_res in walker {
+        if cancel.load(Ordering::Relaxed) {
+            return;
+        }
+
         match entry_res {
             Ok(entry) => {
                 if entry.file_type().is_symlink() || !entry.file_type().is_file() {

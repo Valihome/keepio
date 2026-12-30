@@ -6,7 +6,10 @@ pub mod fs_safe;
 pub mod scanner;
 pub mod scheduler;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, RwLock};
 
 use auth::AuthManager;
 use axum::extract::Request;
@@ -22,12 +25,16 @@ use db::Database;
 use scanner::ScanManager;
 use tower_http::services::{ServeDir, ServeFile};
 
+/// Shared lock-free cancellation registry mapping active `job_id` -> cancellation flag.
+pub type ScanCancellationMap = Arc<RwLock<HashMap<String, Arc<AtomicBool>>>>;
+
 /// Shared application state injected into Axum handlers.
 #[derive(Clone)]
 pub struct AppState {
     pub db: Database,
     pub cpu_cores: usize,
     pub runtime_mode: String,
+    pub active_scan_cancellations: ScanCancellationMap,
     pub scan_manager: ScanManager,
     pub thumbnail_cache_dir: PathBuf,
     pub auth: AuthManager,
@@ -40,12 +47,16 @@ impl AppState {
             .unwrap_or(1);
         let runtime_mode = api::health::detect_runtime_mode();
         let thumbnail_cache_dir = db.thumbnail_cache_dir();
+        let active_scan_cancellations: ScanCancellationMap =
+            Arc::new(RwLock::new(HashMap::new()));
+        let scan_manager = ScanManager::with_cancellation_map(active_scan_cancellations.clone());
 
         Self {
             db,
             cpu_cores,
             runtime_mode,
-            scan_manager: ScanManager::new(),
+            active_scan_cancellations,
+            scan_manager,
             thumbnail_cache_dir,
             auth: AuthManager::disabled(),
         }
