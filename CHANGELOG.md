@@ -5,6 +5,19 @@ Formatul respectă [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- **v0.3b — Finisaje Desktop Windows (Tauri v2 & Bundle NSIS) cu compatibilitate 100% Web/Docker:**
+  - Adăugată comanda IPC nativă `reveal_in_explorer(path: String) -> Result<(), String>` în `src-tauri/src/lib.rs` (deschide Windows Explorer cu fișierul selectat via `explorer /select,<path>`, `open -R` pe macOS, `xdg-open` pe Linux) și expusă prin helper-ul dinamic `revealInExplorer` din `frontend/src/utils/tauri.ts`.
+  - Adăugat buton discret cu iconiță folder („Deschide în Explorer”) lângă fiecare fișier din grupurile de duplicate în `frontend/src/views/ReviewView.tsx` (exclusiv când `'__TAURI_INTERNALS__' in window`; invizibil în modul Web/Docker), cu traduceri `ro`/`en`.
+  - Consolidată oprirea curată a backend-ului embedded (`src-tauri/src/lib.rs` & `backend/src/lib.rs`): hook-uri pe `WindowEvent::CloseRequested` / `Destroyed` (fereastra `main`), `RunEvent::ExitRequested` / `Exit` și `Drop`, cu anularea automată a scanărilor active și a scheduler-ului fără procese rămase în fundal.
+  - Configurat `src-tauri/tauri.conf.json` și `src-tauri/Cargo.toml` pentru release-ul Desktop `0.3.0`: `identifier: "ro.valihome.keepio"`, fereastră `Keepio` (`1280×800`, `minWidth: 960`, `minHeight: 640`, `center: true`) și bundle Windows NSIS (`bundle.active: true`, `bundle.targets: ["nsis"]`).
+- **v0.3a — Fundație Desktop Nativă Tauri v2 (Windows) cu compatibilitate 100% Docker/NAS:**
+  - Adăugat Cargo Workspace la rădăcină (`Cargo.toml` cu `members = ["backend", "src-tauri"]`) fără a modifica `backend/Cargo.toml` / `backend/Cargo.lock` și `backend/src/main.rs` pentru păstrarea compatibilității integrale cu build-ul Docker multi-stage.
+  - Expusă funcția async publică `keepio_backend::start_embedded_server(data_dir: PathBuf)` în `backend/src/lib.rs` (inițializare SQLite WAL + `thumbnails/` în `data_dir`, auto-pruning `activity_logs`, background scheduler, binding Axum pe `127.0.0.1:0` cu returnarea portului alocat de OS) și permisă originea Windows WebView2 `http://tauri.localhost` în middleware-ul CORS; acoperită cu testul de integrare `backend/tests/embedded_server.rs`.
+  - Inițializat proiectul Tauri v2 în `src-tauri/` (`Cargo.toml`, `build.rs`, `tauri.conf.json`, `capabilities/default.json`, `icons/`, `src/main.rs`, `src/lib.rs`): pornire automată a backend-ului embedded în `app.path().app_data_dir()` la `setup`, gestionare curată a shutdown-ului la `RunEvent::Exit`, comandă IPC `get_api_base_url() -> String` și plugin `tauri-plugin-dialog` cu permisiunile necesare pentru dialogul nativ de selecție foldere.
+  - Adaptat frontend-ul React + Vite (`frontend/src/utils/tauri.ts`, `client.ts`, `App.tsx`, `JobModal.tsx`, `vite.config.ts`, `ro.json`/`en.json`): detecție automată `'__TAURI_INTERNALS__' in window`, inițializare dinamică a URL-ului API prin `get_api_base_url()`, buton **„Alege folder...”** cu `@tauri-apps/plugin-dialog` în modul Tauri și zero dependențe/modificări de comportament în modul Web/Docker.
+  - Actualizate `.gitignore`, `.dockerignore` (exclude `src-tauri/`, `target/`, root `Cargo.toml`/`Cargo.lock`) și `docs/01-ARCHITECTURE.md`.
+
 ## [0.2.0] - 2026-12-29
 
 ### Added

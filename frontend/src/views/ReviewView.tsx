@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   EyeOff,
   FlaskConical,
+  FolderOpen,
   Keyboard,
   Shield,
   Sparkles,
@@ -19,6 +20,7 @@ import type {
 } from '../api/types';
 import { useI18n } from '../i18n/I18nProvider';
 import { formatBytes, formatTimestamp, getDirName, getFileName } from '../utils/format';
+import { isTauriRuntime, revealInExplorer } from '../utils/tauri';
 import { FileThumbnail } from '../components/FileThumbnail';
 import { HelpTooltip } from '../components/HelpTooltip';
 import { ImageLightboxModal } from '../components/ImageLightboxModal';
@@ -42,6 +44,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
   onNotify,
 }) => {
   const { t, language } = useI18n();
+  const isDesktop = useMemo(() => isTauriRuntime(), []);
   const activeJob = useMemo(
     () => jobs.find((j) => j.id === selectedJobId) ?? jobs[0] ?? null,
     [jobs, selectedJobId],
@@ -152,6 +155,17 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
       }
     },
     [busyGroupId, fetchGroups, onNotify, t],
+  );
+
+  const handleRevealInExplorer = useCallback(
+    async (filePath: string) => {
+      try {
+        await revealInExplorer(filePath);
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : String(err), 'error');
+      }
+    },
+    [onNotify],
   );
 
   const handleDryRun = async () => {
@@ -559,14 +573,30 @@ export const ReviewView: React.FC<ReviewViewProps> = ({
                         </div>
                       </div>
 
-                      <div
-                        className="flex shrink-0 flex-col items-start gap-0.5 text-xs sm:items-end"
-                        style={{ color: 'var(--text-secondary)' }}
-                      >
-                        <span>{item.reason}</span>
-                        <span style={{ color: 'var(--text-tertiary)' }}>
-                          {t('review.modified')}: {formatTimestamp(item.mtime, language)}
-                        </span>
+                      <div className="flex shrink-0 items-center justify-between gap-3 sm:justify-end">
+                        <div
+                          className="flex flex-col items-start gap-0.5 text-xs sm:items-end"
+                          style={{ color: 'var(--text-secondary)' }}
+                        >
+                          <span>{item.reason}</span>
+                          <span style={{ color: 'var(--text-tertiary)' }}>
+                            {t('review.modified')}: {formatTimestamp(item.mtime, language)}
+                          </span>
+                        </div>
+                        {isDesktop && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleRevealInExplorer(item.path);
+                            }}
+                            title={t('review.revealInExplorer')}
+                            aria-label={t('review.revealInExplorer')}
+                            className="btn-ghost inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
+                          >
+                            <FolderOpen className="h-4 w-4" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   ))}

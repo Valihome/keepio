@@ -20,7 +20,41 @@ import type {
   UpdateJobInput,
 } from './types';
 
-const API_BASE = '/api/v1';
+import { isTauriRuntime, resolveTauriApiOrigin } from '../utils/tauri';
+
+let apiOrigin = '';
+let initPromise: Promise<void> | null = null;
+
+/** Configures the backend origin (e.g. `http://127.0.0.1:54321` in Tauri Desktop mode). */
+export function setApiOrigin(origin: string): void {
+  apiOrigin = origin.trim().replace(/\/+$/, '');
+}
+
+/** Returns the active API v1 base URL (relative `/api/v1` in Web/Docker, absolute in Tauri). */
+export function getApiBase(): string {
+  return apiOrigin ? `${apiOrigin}/api/v1` : '/api/v1';
+}
+
+/**
+ * Initializes the API client once at application startup.
+ * In Tauri Desktop mode, fetches the dynamically bound embedded backend URL via IPC.
+ * In Web/Docker mode, keeps the relative `/api/v1` base URL without touching Tauri APIs.
+ */
+export function initApiClient(): Promise<void> {
+  if (initPromise) return initPromise;
+  initPromise = (async () => {
+    if (!isTauriRuntime()) return;
+    try {
+      const origin = await resolveTauriApiOrigin();
+      if (origin) {
+        setApiOrigin(origin);
+      }
+    } catch (err) {
+      console.error('Failed to resolve Tauri embedded backend URL:', err);
+    }
+  })();
+  return initPromise;
+}
 
 let unauthorizedHandler: (() => void) | null = null;
 
@@ -44,7 +78,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     headers.set('Content-Type', 'application/json');
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetch(`${getApiBase()}${path}`, {
     credentials: 'same-origin',
     ...init,
     headers,
@@ -131,11 +165,11 @@ export const api = {
     request<{ job_id: string; status: string }>(`/jobs/${encodeURIComponent(id)}/cancel`, {
       method: 'POST',
     }),
-  getJobEventsUrl: (id: string) => `${API_BASE}/jobs/${encodeURIComponent(id)}/events`,
+  getJobEventsUrl: (id: string) => `${getApiBase()}/jobs/${encodeURIComponent(id)}/events`,
 
   // Duplicate Review, Thumbnails & Dry-Run
   getFileThumbnailUrl: (fileId: number, size: 'thumb' | 'preview' = 'thumb') =>
-    `${API_BASE}/files/${fileId}/thumbnail?size=${size}`,
+    `${getApiBase()}/files/${fileId}/thumbnail?size=${size}`,
   listJobGroups: (
     jobId: string,
     params: {

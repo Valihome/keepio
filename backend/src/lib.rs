@@ -7,6 +7,7 @@ pub mod scanner;
 pub mod scheduler;
 
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, RwLock};
@@ -74,6 +75,97 @@ impl AppState {
         self.thumbnail_cache_dir = dir.into();
         self
     }
+
+    /// Overrides the reported runtime mode (`"desktop"` or `"docker"`).
+    pub fn with_runtime_mode(mut self, mode: impl Into<String>) -> Self {
+        self.runtime_mode = mode.into();
+        self
+    }
+}
+
+/// Drop guard ensuring background tasks spawned for an embedded server (scheduler
+/// and any active scan workers) are aborted/cancelled when the server task exits.
+struct EmbeddedCleanupGuard {
+    scheduler_handle: tokio::task::JoinHandle<()>,
+    cancellations: ScanCancellationMap,
+}
+
+impl Drop for EmbeddedCleanupGuard {
+    fn drop(&mut self) {
+        self.scheduler_handle.abort();
+        if let Ok(map) = self.cancellations.read() {
+            for flag in map.values() {
+                flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+    }
+}
+
+/// Starts the embedded Keepio Axum HTTP server for Desktop (Tauri) usage.
+///
+/// Initializes SQLite (`<data_dir>/keepio.db`) and the thumbnail cache directory
+/// (`<data_dir>/thumbnails`), auto-prunes expired `activity_logs`, spawns the background
+/// job scheduler, binds Axum to `127.0.0.1:0` (OS-assigned ephemeral port), and returns
+/// `(bound_port, server_join_handle)`.
+pub async fn start_embedded_server(
+    data_dir: PathBuf,
+) -> Result<(u16, tokio::task::JoinHandle<()>), Box<dyn std::error::Error + Send + Sync>> {
+    std::fs::create_dir_all(&data_dir)?;
+    let thumbnails_dir = data_dir.join("thumbnails");
+    std::fs::create_dir_all(&thumbnails_dir)?;
+
+    let db_path = data_dir.join("keepio.db");
+    tracing::info!(
+        db = %db_path.display(),
+        thumbnails = %thumbnails_dir.display(),
+        "Opening Keepio SQLite database (embedded desktop mode)"
+    );
+    let db = Database::open(&db_path)?;
+
+    match db.prune_activity_logs() {
+        Ok(pruned) if pruned > 0 => {
+            tracing::info!(pruned, "Auto-pruned expired/excess activity_logs on startup");
+        }
+        Ok(_) => {}
+        Err(err) => {
+            tracing::warn!(error = %err, "Failed to auto-prune activity_logs on startup");
+        }
+    }
+
+    let state = AppState::new(db)
+        .with_thumbnail_cache_dir(thumbnails_dir)
+        .with_runtime_mode("desktop");
+    let cleanup_guard = EmbeddedCleanupGuard {
+        scheduler_handle: scheduler::spawn_scheduler(state.clone()),
+        cancellations: state.active_scan_cancellations.clone(),
+    };
+
+    let listener = tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).await?;
+    let port = listener.local_addr()?.port();
+
+    tracing::info!(
+        version = env!("CARGO_PKG_VERSION"),
+        cpu_cores = state.cpu_cores,
+        runtime_mode = %state.runtime_mode,
+        bind = %format!("127.0.0.1:{port}"),
+        thumbnail_cache = %state.thumbnail_cache_dir.display(),
+        "Starting embedded Keepio backend"
+    );
+
+    let app = build_router(state);
+    let handle = tokio::spawn(async move {
+        let _cleanup = cleanup_guard;
+        if let Err(err) = axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        {
+            tracing::error!(error = %err, "Embedded Keepio HTTP server exited with error");
+        }
+    });
+
+    Ok((port, handle))
 }
 
 /// Builds the Keepio HTTP router mounted under `/api/v1` without static SPA serving.
@@ -123,6 +215,7 @@ fn is_allowed_origin(origin: &str) -> bool {
         || origin == "http://localhost"
         || origin == "http://127.0.0.1"
         || origin == "tauri://localhost"
+        || origin == "http://tauri.localhost"
         || origin == "https://tauri.localhost"
 }
 

@@ -1,5 +1,8 @@
 # Rust / Cargo
+/target/
 /backend/target/
+/src-tauri/target/
+/src-tauri/gen/schemas/
 **/*.rs.bk
 
 # Frontend (Node / Vite)

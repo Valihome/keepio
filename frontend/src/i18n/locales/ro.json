@@ -138,6 +138,7 @@
       "readOnlyShort": "Read-Only",
       "removeFolder": "Elimină folder",
       "browse": "Răsfoiește",
+      "chooseFolder": "Alege folder...",
       "filtersSectionTitle": "Filtre Fișiere",
       "filtersSectionHint": "Opțional · extensii și dimensiune minimă",
       "presetsLabel": "Preseturi rapide",
@@ -267,6 +268,7 @@
     "readOnlyBadge": "Sursă de Adevăr · Read-Only",
     "priorityBadge": "Prioritate {{priority}}",
     "modified": "Modificat",
+    "revealInExplorer": "Deschide în Explorer",
     "noQuarantineTargets": "Toate fișierele din acest grup sunt protejate (KEEP / Read-Only).",
     "dryRunModal": {
       "title": "Rezumat Dry-Run (Simulare fără modificări)",

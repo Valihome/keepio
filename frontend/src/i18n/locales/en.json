@@ -138,6 +138,7 @@
       "readOnlyShort": "Read-Only",
       "removeFolder": "Remove folder",
       "browse": "Browse",
+      "chooseFolder": "Choose folder...",
       "filtersSectionTitle": "File Filters",
       "filtersSectionHint": "Optional · extensions & minimum file size",
       "presetsLabel": "Quick presets",
@@ -267,6 +268,7 @@
     "readOnlyBadge": "Source of Truth · Read-Only",
     "priorityBadge": "Priority {{priority}}",
     "modified": "Modified",
+    "revealInExplorer": "Open in Explorer",
     "noQuarantineTargets": "All files in this group are protected (KEEP / Read-Only).",
     "dryRunModal": {
       "title": "Dry-Run Summary (Zero-Risk Simulation)",

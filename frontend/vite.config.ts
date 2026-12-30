@@ -7,10 +7,11 @@ export default defineConfig(({ mode }) => {
   const backendTarget = env.KEEPIO_BACKEND_URL || 'http://127.0.0.1:8080';
 
   return {
+    clearScreen: false,
     plugins: [react(), tailwindcss()],
     server: {
       port: 5173,
-      strictPort: false,
+      strictPort: Boolean(env.TAURI_ENV_PLATFORM),
       proxy: {
         '/api': {
           target: backendTarget,
