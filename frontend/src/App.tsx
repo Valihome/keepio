@@ -14,7 +14,7 @@ import {
   Monitor,
   X,
 } from 'lucide-react';
-import { api, setUnauthorizedHandler } from './api/client';
+import { api, initApiClient, setUnauthorizedHandler } from './api/client';
 import type {
   CreateJobInput,
   HealthResponse,
@@ -121,11 +121,12 @@ export const App: React.FC = () => {
     return () => setUnauthorizedHandler(null);
   }, []);
 
-  // Step 1: Check optional KEEPIO_PASSWORD auth status before loading protected data.
+  // Step 1: Initialize API base URL (Tauri IPC or relative Web/Docker) and check auth status.
   useEffect(() => {
     let active = true;
     (async () => {
       try {
+        await initApiClient();
         const status = await api.getAuthStatus();
         if (!active) return;
         setAuthEnabled(status.auth_enabled);

@@ -19,6 +19,7 @@ import type {
 } from '../api/types';
 import { useI18n } from '../i18n/I18nProvider';
 import { formatBytes } from '../utils/format';
+import { isTauriRuntime, pickNativeFolder } from '../utils/tauri';
 import { FolderPickerModal } from './FolderPickerModal';
 import { HelpTooltip } from './HelpTooltip';
 import { ImpactEstimator } from './ImpactEstimator';
@@ -197,6 +198,39 @@ export const JobModal: React.FC<JobModalProps> = ({
   }, [open, submitting, pickerTarget, onClose]);
 
   if (!open) return null;
+
+  const inTauri = isTauriRuntime();
+
+  const handleChooseFolder = async (
+    target:
+      | { kind: 'quarantine'; initialPath: string }
+      | { kind: 'folder'; key: string; initialPath: string },
+  ) => {
+    if (inTauri) {
+      try {
+        const selected = await pickNativeFolder(
+          target.initialPath,
+          target.kind === 'quarantine'
+            ? t('dashboard.form.quarantineLabel')
+            : t('dashboard.folderPicker.title'),
+        );
+        if (selected) {
+          if (target.kind === 'quarantine') {
+            setQuarantineDir(selected);
+            if (fieldErrors.quarantineDir) {
+              setFieldErrors((prev) => ({ ...prev, quarantineDir: undefined }));
+            }
+          } else {
+            handleUpdateFolder(target.key, { path: selected });
+          }
+        }
+        return;
+      } catch {
+        // Fallback to built-in folder picker modal if native dialog fails unexpectedly.
+      }
+    }
+    setPickerTarget(target);
+  };
 
   const folderInputsForEstimator: JobFolderInput[] = folders.map((f) => ({
     path: f.path,
@@ -483,12 +517,14 @@ export const JobModal: React.FC<JobModalProps> = ({
                 <button
                   type="button"
                   onClick={() =>
-                    setPickerTarget({ kind: 'quarantine', initialPath: quarantineDir })
+                    void handleChooseFolder({ kind: 'quarantine', initialPath: quarantineDir })
                   }
                   className="btn-secondary inline-flex shrink-0 items-center gap-1.5 px-3 py-2 text-xs font-medium"
                 >
                   <FolderOpen className="h-3.5 w-3.5" />
-                  <span>{t('dashboard.form.browse')}</span>
+                  <span>
+                    {inTauri ? t('dashboard.form.chooseFolder') : t('dashboard.form.browse')}
+                  </span>
                 </button>
               </div>
               {fieldErrors.quarantineDir && (
@@ -616,7 +652,7 @@ export const JobModal: React.FC<JobModalProps> = ({
                       <button
                         type="button"
                         onClick={() =>
-                          setPickerTarget({
+                          void handleChooseFolder({
                             kind: 'folder',
                             key: folder.key,
                             initialPath: folder.path,
@@ -625,7 +661,9 @@ export const JobModal: React.FC<JobModalProps> = ({
                         className="btn-secondary inline-flex shrink-0 items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium"
                       >
                         <FolderOpen className="h-3.5 w-3.5" />
-                        <span>{t('dashboard.form.browse')}</span>
+                        <span>
+                          {inTauri ? t('dashboard.form.chooseFolder') : t('dashboard.form.browse')}
+                        </span>
                       </button>
                     </div>
 

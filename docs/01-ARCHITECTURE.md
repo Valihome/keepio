@@ -8,7 +8,7 @@ Aplicația este separată într-un **Core Engine nativ** (un singur binar compil
 | **Core Engine** | **Rust** (Axum + Tokio) | Scanare, hashing, Auto-Throttling, reguli Auto-Keep, API HTTP local |
 | **Persistență** | **SQLite** (embedded, mod `WAL`) | Index incremental, cache hash-uri, grupuri duplicate, jurnal carantină, Ignore Pairs |
 | **Frontend UI** | **React / Svelte + Tailwind CSS** | UI Apple-style, Design Tokens (Teme), Help interactiv, Side-by-Side review |
-| **Ediția Desktop** | **Tauri** | Installer nativ (~15–25 MB) pentru Windows (`.msi`), macOS (`.dmg`), Linux (`.AppImage`/`.deb`) |
+| **Ediția Desktop** | **Tauri** | Installer nativ (~15–25 MB) pentru Windows (NSIS `.exe`), macOS (`.dmg`), Linux (`.AppImage`/`.deb`) |
 | **Ediția NAS / Server** | **Docker Multi-Arch** (`linux/amd64`, `linux/arm64`) | Container ușor pentru Synology, QNAP, TrueNAS, Unraid, CasaOS, Raspberry Pi |
 
 ---
@@ -71,7 +71,7 @@ Pentru a preveni blocarea NAS-ului sau a stației de lucru:
 
 ## 6. Structura Backend Rust (`backend/`)
 * `src/main.rs` — inițializare `tracing`, configurare din variabile de mediu (`KEEPIO_BIND_ADDR`, `KEEPIO_DB_PATH`, `KEEPIO_BROWSE_ROOT`, `KEEPIO_STATIC_DIR`, `KEEPIO_PASSWORD`), SQLite WAL, migrări, Auto-Pruning la pornire, pornire background scheduler și server HTTP Axum (cu `ConnectInfo<SocketAddr>`).
-* `src/lib.rs` — asamblare `AppState` (inclusiv `ScanManager` și `AuthManager`), router `/api/v1`, servire statică SPA prin `tower-http::services::ServeDir` (cu fallback pe `index.html` când `KEEPIO_STATIC_DIR` este setat) și middleware CORS pentru originile locale de dezvoltare (`localhost` / `127.0.0.1` / `tauri://localhost`).
+* `src/lib.rs` — asamblare `AppState` (inclusiv `ScanManager` și `AuthManager`), router `/api/v1`, funcția publică `start_embedded_server(data_dir)` pentru pornirea backend-ului embedded pe `127.0.0.1:0` (SQLite + `thumbnails/` + background scheduler), servire statică SPA prin `tower-http::services::ServeDir` (cu fallback pe `index.html` când `KEEPIO_STATIC_DIR` este setat) și middleware CORS pentru originile locale de dezvoltare și Tauri (`localhost` / `127.0.0.1` / `tauri://localhost` / `http://tauri.localhost` / `https://tauri.localhost`).
 * `src/auth.rs` — protecție opțională bazată pe `KEEPIO_PASSWORD`: comparare în timp constant cu BLAKE3 keyed hash per proces, session store în memorie (token 32 bytes CSPRNG, TTL 7 zile), cookie `HttpOnly; SameSite=Lax` (+ `Secure` pe HTTPS/`X-Forwarded-Proto: https`) și rate-limiter per IP (5 încercări eșuate/minut → `429`).
 * `src/db/` — deschidere conexiune SQLite cu `PRAGMA` obligatorii (`WAL`, `NORMAL`, `foreign_keys`, `busy_timeout = 5000`), migrări inițiale și repozitorii pentru setări, `jobs`/`job_folders`, `files`/`duplicate_groups`/`ignored_pairs` și `quarantine_batches`/`quarantine_log`.
 * `src/scanner/` — `ScanManager` (control concurență `silent`/`balanced`/`turbo`, Pause/Resume/Cancel, broadcast SSE), pipeline incremental în 3 etape (Indexare & Diff cu excluderi OS + filtre per job `FileFilter` -> `blake3` parțial 64KB+64KB -> `SHA-256` complet) și motorul determinist **Auto-Keep**.
@@ -86,6 +86,7 @@ Pentru a preveni blocarea NAS-ului sau a stației de lucru:
 * `src/styles/tokens.css` & `src/styles/themes/extra-themes.css` — Design Tokens semantici pentru `light`, `dark`, `system` și teme suplimentare extensibile (`graphite`, `warm-paper`).
 * `src/i18n/` — traduceri JSON separate (`ro.json`, `en.json`), detectare automată din browser și sincronizare cu `GET/PATCH /api/v1/settings`.
 * `src/views/` — ecranele conectate la `/api/v1`: Dashboard & Jobs (cu **Impact Estimator live**), Scanare Live (SSE + Pause/Resume/Cancel), Review Duplicate (paginat, thumbnails + Lightbox preview, **Keyboard-First** `↑`/`↓`/`Enter`/`I`, Dry-Run, Apply Auto-Keep), Carantină & Undo 1-Click, Jurnal de Activitate, Meniu Help complet (căutare instantanee, dicționar, Matricea de Combinații) și Setări.
+* `src/utils/tauri.ts` & `src/api/client.ts` — detectare automată a mediului Tauri (`'__TAURI_INTERNALS__' in window`) cu importuri dinamice pentru `@tauri-apps/api/core` (`get_api_base_url`, `reveal_in_explorer`) și `@tauri-apps/plugin-dialog` (dialog nativ Windows „Alege folder...” în `JobModal.tsx` și buton discret „Deschide în Explorer” per fișier în `ReviewView.tsx`); în modul Web/Docker rămâne 100% compatibil cu URL relativ `/api/v1` și fără dependențe Tauri încărcate.
 * Detalii complete despre sistemul de teme și Help în `docs/03-UI-AND-HELP.md`.
 
 ---
@@ -94,3 +95,12 @@ Pentru a preveni blocarea NAS-ului sau a stației de lucru:
 * `Dockerfile` multi-stage (`node:22-alpine` → `rust:1-slim-bookworm` → `debian:bookworm-slim`) compatibil `linux/amd64` și `linux/arm64`, cu `HEALTHCHECK` pe `/api/v1/health`.
 * `docker-entrypoint.sh` non-root cu `PUID`/`PGID` via `gosu` (ajustează permisiunile exclusiv pe `/data`, fără a atinge `/mnt`).
 * `docker-compose.yml` universal + `.env.example` și ghid complet de deployment în `docs/04-DEPLOYMENT-DOCKER.md`.
+* `backend/Cargo.toml` + `backend/Cargo.lock` rămân compilabile standalone (`cargo build --release --locked`), iar `.dockerignore` exclude `src-tauri/` și fișierele workspace root pentru compatibilitate Docker 100%.
+
+---
+
+## 9. Ediția Desktop Nativă — Tauri v2 (`src-tauri/` & Cargo Workspace)
+* **Cargo Workspace (`Cargo.toml`):** include `backend` (`keepio-backend`) și `src-tauri` (`keepio-desktop`) cu `resolver = "2"`, fără workspace inheritance în `backend/Cargo.toml` pentru a păstra build-ul Docker standalone neafectat.
+* **Backend Embedded (`start_embedded_server`):** la pornirea aplicației Desktop (`setup` din `src-tauri/src/lib.rs`), Tauri rezolvă `app.path().app_data_dir()`, pornește serverul Axum embedded pe `127.0.0.1:0` (port liber ales de OS, SQLite WAL + cache `thumbnails/` + background scheduler), salvează portul în Tauri State (`EmbeddedBackendState`) și îl expune frontend-ului prin comanda IPC `get_api_base_url() -> String`.
+* **Dialog Nativ OS & Explorer:** plugin-ul `tauri-plugin-dialog` cu permisiunile `core:default`, `dialog:default` și `dialog:allow-open` în `src-tauri/capabilities/default.json` permite selectarea nativă de foldere din `JobModal.tsx`, iar comanda IPC `reveal_in_explorer(path)` deschide managerul nativ de fișiere cu elementul selectat (`explorer /select,<path>` pe Windows, `open -R` pe macOS, `xdg-open` pe Linux).
+* **Fereastră, Curățare & Bundle Windows NSIS (`src-tauri/tauri.conf.json`):** versiunea `0.3.0`, `identifier: "ro.valihome.keepio"`, fereastră `Keepio` (`1280×800`, min `960×640`, centrată), oprire curată a backend-ului embedded (server Axum, scheduler și scanări active) la `WindowEvent::CloseRequested` / `Destroyed` și `RunEvent::ExitRequested` / `Exit`, și împachetare Windows NSIS (`bundle.targets: ["nsis"]`, installer `.exe` fără WiX).

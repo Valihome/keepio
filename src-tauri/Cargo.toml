@@ -1,0 +1,24 @@
+[package]
+name = "keepio-desktop"
+version = "0.3.0"
+description = "Keepio Desktop — Local-first cross-platform media and file deduplication"
+authors = ["Keepio"]
+edition = "2021"
+publish = false
+
+[lib]
+name = "keepio_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+keepio-backend = { path = "../backend" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tokio = { version = "1", features = ["rt-multi-thread"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
