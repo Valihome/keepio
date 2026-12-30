@@ -160,7 +160,9 @@ pub async fn pause_job(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<JobActionResponse>, AppError> {
-    ensure_job_exists(&state, &id).await?;
+    if !state.scan_manager.is_job_active(&id) {
+        ensure_job_exists(&state, &id).await?;
+    }
     state.scan_manager.pause_job(&state.db, &id).await?;
 
     Ok(Json(JobActionResponse {
@@ -174,7 +176,9 @@ pub async fn resume_job(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<JobActionResponse>, AppError> {
-    ensure_job_exists(&state, &id).await?;
+    if !state.scan_manager.is_job_active(&id) {
+        ensure_job_exists(&state, &id).await?;
+    }
     state.scan_manager.resume_job(&state.db, &id).await?;
 
     Ok(Json(JobActionResponse {
@@ -184,17 +188,42 @@ pub async fn resume_job(
 }
 
 /// `POST /api/v1/jobs/{id}/cancel`
+///
+/// Signals lock-free cancellation immediately without waiting on SQLite or the current
+/// file I/O operation, returning `200 OK` with `{"job_id": ..., "status": "stopping"}`.
 pub async fn cancel_job(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<JobActionResponse>, AppError> {
-    ensure_job_exists(&state, &id).await?;
-    state.scan_manager.cancel_job(&state.db, &id).await?;
+    // Fast path: active scan found in lock-free in-memory registry -> flip AtomicBool
+    // and return immediately with zero SQLite blocking.
+    if state.scan_manager.request_cancel(&id) {
+        return Ok(Json(JobActionResponse {
+            job_id: id,
+            status: "stopping".to_string(),
+        }));
+    }
 
-    Ok(Json(JobActionResponse {
-        job_id: id,
-        status: "cancelled".to_string(),
-    }))
+    // Slow path: scan is not active in memory. Check SQLite to distinguish 404,
+    // stale running/paused rows from a prior restart, or an already-finished scan.
+    let job = ensure_job_exists(&state, &id).await?;
+    if matches!(job.status.as_str(), "running" | "paused") {
+        let db = state.db.clone();
+        let jid = id.clone();
+        tokio::task::spawn_blocking(move || db.set_job_status(&jid, "cancelled", false))
+            .await
+            .map_err(|e| AppError::Internal(e.to_string()))??;
+
+        return Ok(Json(JobActionResponse {
+            job_id: id,
+            status: "cancelled".to_string(),
+        }));
+    }
+
+    Err(AppError::Conflict(format!(
+        "Job '{id}' is already '{}' and not currently active",
+        job.status
+    )))
 }
 
 /// `GET /api/v1/jobs/{id}/events` (SSE stream)

@@ -2,6 +2,7 @@ use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use sha2::{Digest, Sha256};
 
@@ -129,6 +130,21 @@ fn strip_root_components(path: &Path) -> PathBuf {
 /// Computes the fast partial hash using `blake3` over the first 64 KiB + last 64 KiB
 /// of a file (or the entire file when its size is `<= 128 KiB`).
 pub fn compute_partial_hash(path: &Path) -> io::Result<String> {
+    let never_cancelled = AtomicBool::new(false);
+    compute_partial_hash_cancellable(path, &never_cancelled)?
+        .ok_or_else(|| io::Error::new(ErrorKind::Interrupted, "Hashing cancelled"))
+}
+
+/// Cancellable variant of `compute_partial_hash` that checks `cancel` before I/O
+/// operations and between read chunks, returning `Ok(None)` immediately when cancelled.
+pub fn compute_partial_hash_cancellable(
+    path: &Path,
+    cancel: &AtomicBool,
+) -> io::Result<Option<String>> {
+    if cancel.load(Ordering::Relaxed) {
+        return Ok(None);
+    }
+
     let mut file = File::open(path)?;
     let len = file.metadata()?.len();
     let mut hasher = blake3::Hasher::new();
@@ -136,6 +152,9 @@ pub fn compute_partial_hash(path: &Path) -> io::Result<String> {
     if len <= PARTIAL_HASH_CHUNK_SIZE * 2 {
         let mut buf = [0u8; STREAM_BUFFER_SIZE];
         loop {
+            if cancel.load(Ordering::Relaxed) {
+                return Ok(None);
+            }
             let n = file.read(&mut buf)?;
             if n == 0 {
                 break;
@@ -143,26 +162,50 @@ pub fn compute_partial_hash(path: &Path) -> io::Result<String> {
             hasher.update(&buf[..n]);
         }
     } else {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
         let mut first_buf = vec![0u8; PARTIAL_HASH_CHUNK_SIZE as usize];
         file.read_exact(&mut first_buf)?;
         hasher.update(&first_buf);
 
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
         file.seek(SeekFrom::Start(len - PARTIAL_HASH_CHUNK_SIZE))?;
         let mut last_buf = vec![0u8; PARTIAL_HASH_CHUNK_SIZE as usize];
         file.read_exact(&mut last_buf)?;
         hasher.update(&last_buf);
     }
 
-    Ok(hasher.finalize().to_hex().to_string())
+    Ok(Some(hasher.finalize().to_hex().to_string()))
 }
 
 /// Computes the full SHA-256 hex digest of a file using streaming 64 KiB reads.
 pub fn compute_full_sha256(path: &Path) -> io::Result<String> {
+    let never_cancelled = AtomicBool::new(false);
+    compute_full_sha256_cancellable(path, &never_cancelled)?
+        .ok_or_else(|| io::Error::new(ErrorKind::Interrupted, "Hashing cancelled"))
+}
+
+/// Cancellable variant of `compute_full_sha256` that checks `cancel` on every 64 KiB
+/// read chunk, returning `Ok(None)` immediately when cancelled.
+pub fn compute_full_sha256_cancellable(
+    path: &Path,
+    cancel: &AtomicBool,
+) -> io::Result<Option<String>> {
+    if cancel.load(Ordering::Relaxed) {
+        return Ok(None);
+    }
+
     let mut file = File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buf = [0u8; STREAM_BUFFER_SIZE];
 
     loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
         let n = file.read(&mut buf)?;
         if n == 0 {
             break;
@@ -170,7 +213,7 @@ pub fn compute_full_sha256(path: &Path) -> io::Result<String> {
         hasher.update(&buf[..n]);
     }
 
-    Ok(bytes_to_lower_hex(&hasher.finalize()))
+    Ok(Some(bytes_to_lower_hex(&hasher.finalize())))
 }
 
 /// Atomically moves `src` to `desired_dest` while strictly enforcing:
@@ -307,11 +350,13 @@ fn bytes_to_lower_hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::sync::atomic::AtomicBool;
 
     use tempfile::tempdir;
 
     use super::{
-        compute_full_sha256, compute_partial_hash, copy_verify_and_remove, is_excluded_os_name,
+        compute_full_sha256, compute_full_sha256_cancellable, compute_partial_hash,
+        compute_partial_hash_cancellable, copy_verify_and_remove, is_excluded_os_name,
         move_file_safe, resolve_unique_path, PARTIAL_HASH_CHUNK_SIZE,
     };
 
@@ -439,6 +484,17 @@ mod tests {
         assert_ne!(
             compute_full_sha256(&path_a).unwrap(),
             compute_full_sha256(&path_b).unwrap()
+        );
+
+        // Pre-cancelled flag aborts hashing immediately with Ok(None).
+        let cancelled = AtomicBool::new(true);
+        assert_eq!(
+            compute_partial_hash_cancellable(&path_a, &cancelled).unwrap(),
+            None
+        );
+        assert_eq!(
+            compute_full_sha256_cancellable(&path_a, &cancelled).unwrap(),
+            None
         );
     }
 

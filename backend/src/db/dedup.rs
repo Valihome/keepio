@@ -1,9 +1,32 @@
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use super::{unix_timestamp_secs, Database};
+
+#[derive(Debug, Clone)]
+pub struct IndexedFileInput {
+    pub folder_id: i64,
+    pub path: String,
+    pub size: i64,
+    pub mtime: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct IndexedErrorInput {
+    pub folder_id: i64,
+    pub path: String,
+    pub error: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct HashBatchResult {
+    pub file_id: i64,
+    pub path: String,
+    pub outcome: Result<String, String>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileUpsertOutcome {
@@ -219,6 +242,252 @@ impl Database {
         })
     }
 
+    /// Batched incremental index diff: upserts a short batch of indexed files inside
+    /// one short SQLite transaction to avoid per-file lock contention on large/NAS scans.
+    /// Returns `(total_scanned, unchanged_count)`.
+    pub fn upsert_indexed_files_batch(
+        &self,
+        items: &[IndexedFileInput],
+        now: i64,
+    ) -> Result<(u64, u64), rusqlite::Error> {
+        if items.is_empty() {
+            return Ok((0, 0));
+        }
+
+        self.with_conn(|conn| {
+            let tx = conn.transaction()?;
+            let mut select_stmt =
+                tx.prepare_cached("SELECT id, size, mtime, status FROM files WHERE path = ?1")?;
+            let mut touch_stmt = tx.prepare_cached(
+                "UPDATE files SET folder_id = ?1, last_seen_at = ?2 WHERE id = ?3",
+            )?;
+            let mut update_stmt = tx.prepare_cached(
+                "UPDATE files
+                 SET folder_id = ?1, size = ?2, mtime = ?3,
+                     partial_hash = NULL, full_hash = NULL,
+                     status = 'ok', error_message = NULL, last_seen_at = ?4
+                 WHERE id = ?5",
+            )?;
+            let mut insert_stmt = tx.prepare_cached(
+                "INSERT INTO files (path, folder_id, size, mtime, status, last_seen_at)
+                 VALUES (?1, ?2, ?3, ?4, 'ok', ?5)",
+            )?;
+
+            let mut scanned = 0u64;
+            let mut unchanged = 0u64;
+
+            for item in items {
+                let existing: Option<(i64, i64, i64, String)> = select_stmt
+                    .query_row(params![&item.path], |row| {
+                        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                    })
+                    .optional()?;
+
+                match existing {
+                    Some((id, old_size, old_mtime, old_status))
+                        if old_size == item.size
+                            && old_mtime == item.mtime
+                            && old_status == "ok" =>
+                    {
+                        touch_stmt.execute(params![item.folder_id, now, id])?;
+                        unchanged += 1;
+                    }
+                    Some((id, _, _, _)) => {
+                        update_stmt.execute(params![
+                            item.folder_id,
+                            item.size,
+                            item.mtime,
+                            now,
+                            id
+                        ])?;
+                    }
+                    None => {
+                        insert_stmt.execute(params![
+                            &item.path,
+                            item.folder_id,
+                            item.size,
+                            item.mtime,
+                            now
+                        ])?;
+                    }
+                }
+                scanned += 1;
+            }
+
+            drop(select_stmt);
+            drop(touch_stmt);
+            drop(update_stmt);
+            drop(insert_stmt);
+            tx.commit()?;
+            Ok((scanned, unchanged))
+        })
+    }
+
+    /// Batched per-file I/O error persistence for Stage 1 indexing.
+    /// Persists all error rows in `files` in a single short transaction and writes up to
+    /// `log_limit` detailed `activity_logs` rows (plus a summary line if more occurred) so
+    /// thousands of NAS permission errors never stall SQLite.
+    pub fn record_file_errors_batch(
+        &self,
+        job_id: &str,
+        errors: &[IndexedErrorInput],
+        now: i64,
+        log_limit: usize,
+    ) -> Result<u64, rusqlite::Error> {
+        if errors.is_empty() {
+            return Ok(0);
+        }
+
+        self.with_conn(|conn| {
+            let tx = conn.transaction()?;
+            let mut select_stmt = tx.prepare_cached("SELECT id FROM files WHERE path = ?1")?;
+            let mut update_stmt = tx.prepare_cached(
+                "UPDATE files
+                 SET folder_id = ?1, partial_hash = NULL, full_hash = NULL,
+                     status = 'error', error_message = ?2, last_seen_at = ?3
+                 WHERE id = ?4",
+            )?;
+            let mut insert_stmt = tx.prepare_cached(
+                "INSERT INTO files (path, folder_id, size, mtime, status, error_message, last_seen_at)
+                 VALUES (?1, ?2, 0, 0, 'error', ?3, ?4)",
+            )?;
+            let mut log_stmt = tx.prepare_cached(
+                "INSERT INTO activity_logs (job_id, level, category, message, details, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )?;
+
+            for (idx, item) in errors.iter().enumerate() {
+                let existing: Option<i64> = select_stmt
+                    .query_row(params![&item.path], |row| row.get(0))
+                    .optional()?;
+
+                if let Some(id) = existing {
+                    update_stmt.execute(params![item.folder_id, &item.error, now, id])?;
+                } else {
+                    insert_stmt.execute(params![&item.path, item.folder_id, &item.error, now])?;
+                }
+
+                if idx < log_limit {
+                    let details = format!("Cale: {}\nEroare: {}", item.path, item.error);
+                    let _ = log_stmt.execute(params![
+                        job_id,
+                        "warn",
+                        "scan",
+                        "Fișier sau folder sărit la indexare (permisiuni / I/O)",
+                        details,
+                        now
+                    ]);
+                }
+            }
+
+            if errors.len() > log_limit {
+                let suppressed = errors.len() - log_limit;
+                let msg = format!(
+                    "Alte {suppressed} erori I/O/permisiuni la indexare au fost izolate în acest lot"
+                );
+                let _ = log_stmt.execute(params![
+                    job_id,
+                    "warn",
+                    "scan",
+                    msg,
+                    Option::<String>::None,
+                    now
+                ]);
+            }
+
+            drop(select_stmt);
+            drop(update_stmt);
+            drop(insert_stmt);
+            drop(log_stmt);
+            tx.commit()?;
+            Ok(errors.len() as u64)
+        })
+    }
+
+    /// Persists a short batch of partial or full hash outcomes (and any isolated hashing
+    /// errors) inside a single SQLite transaction. Returns `(processed_ok, errors_skipped)`.
+    pub fn apply_hash_results_batch(
+        &self,
+        job_id: &str,
+        is_full_hash: bool,
+        results: &[HashBatchResult],
+        log_limit: usize,
+    ) -> Result<(u64, u64), rusqlite::Error> {
+        if results.is_empty() {
+            return Ok((0, 0));
+        }
+
+        self.with_conn(|conn| {
+            let now = unix_timestamp_secs();
+            let tx = conn.transaction()?;
+            let update_hash_sql = if is_full_hash {
+                "UPDATE files SET full_hash = ?1 WHERE id = ?2"
+            } else {
+                "UPDATE files SET partial_hash = ?1 WHERE id = ?2"
+            };
+            let mut hash_stmt = tx.prepare_cached(update_hash_sql)?;
+            let mut err_stmt = tx.prepare_cached(
+                "UPDATE files
+                 SET status = 'error', error_message = ?1, partial_hash = NULL, full_hash = NULL
+                 WHERE id = ?2",
+            )?;
+            let mut log_stmt = tx.prepare_cached(
+                "INSERT INTO activity_logs (job_id, level, category, message, details, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )?;
+
+            let mut processed_ok = 0u64;
+            let mut errors_skipped = 0u64;
+            let mut logged_errors = 0usize;
+
+            for item in results {
+                match &item.outcome {
+                    Ok(hash) => {
+                        hash_stmt.execute(params![hash, item.file_id])?;
+                        processed_ok += 1;
+                    }
+                    Err(err_msg) => {
+                        err_stmt.execute(params![err_msg, item.file_id])?;
+                        errors_skipped += 1;
+                        if logged_errors < log_limit {
+                            let details = format!("Cale: {}\nEroare: {}", item.path, err_msg);
+                            let _ = log_stmt.execute(params![
+                                job_id,
+                                "error",
+                                "scan",
+                                "Fișier sărit la hashing (inaccesibil sau corupt)",
+                                details,
+                                now
+                            ]);
+                            logged_errors += 1;
+                        }
+                    }
+                }
+            }
+
+            if (errors_skipped as usize) > log_limit {
+                let suppressed = (errors_skipped as usize) - log_limit;
+                let msg = format!(
+                    "Alte {suppressed} erori la hashing au fost izolate în acest lot"
+                );
+                let _ = log_stmt.execute(params![
+                    job_id,
+                    "error",
+                    "scan",
+                    msg,
+                    Option::<String>::None,
+                    now
+                ]);
+            }
+
+            drop(hash_stmt);
+            drop(err_stmt);
+            drop(log_stmt);
+            tx.commit()?;
+            Ok((processed_ok, errors_skipped))
+        })
+    }
+
     /// Removes stale index records belonging to `folder_ids` that are no longer on disk
     /// (excluding quarantined files).
     pub fn prune_missing_files_for_folders(
@@ -226,36 +495,69 @@ impl Database {
         folder_ids: &[i64],
         seen_paths: &HashSet<String>,
     ) -> Result<usize, rusqlite::Error> {
+        let never_cancelled = AtomicBool::new(false);
+        Ok(self
+            .prune_missing_files_for_folders_cancellable(folder_ids, seen_paths, &never_cancelled)?
+            .unwrap_or(0))
+    }
+
+    /// Cancellable variant of `prune_missing_files_for_folders` that deletes stale rows in
+    /// short batches and aborts promptly if `cancel` is set.
+    pub fn prune_missing_files_for_folders_cancellable(
+        &self,
+        folder_ids: &[i64],
+        seen_paths: &HashSet<String>,
+        cancel: &AtomicBool,
+    ) -> Result<Option<usize>, rusqlite::Error> {
         if folder_ids.is_empty() {
-            return Ok(0);
+            return Ok(Some(0));
+        }
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(None);
         }
 
-        self.with_conn(|conn| {
+        let rows: Vec<(i64, String)> = self.with_conn(|conn| {
             let placeholders = build_placeholders(folder_ids.len());
             let sql = format!(
                 "SELECT id, path FROM files WHERE folder_id IN ({placeholders}) AND status != 'quarantined'"
             );
-            let rows: Vec<(i64, String)> = {
-                let mut stmt = conn.prepare(&sql)?;
-                let collected = stmt
-                    .query_map(params_from_iter(folder_ids.iter().copied()), |row| {
-                        Ok((row.get(0)?, row.get(1)?))
-                    })?
-                    .collect::<Result<Vec<_>, _>>()?;
-                collected
-            };
+            let mut stmt = conn.prepare(&sql)?;
+            let collected = stmt
+                .query_map(params_from_iter(folder_ids.iter().copied()), |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(collected)
+        })?;
 
-            let mut removed = 0usize;
-            let tx = conn.transaction()?;
-            for (id, path) in rows {
-                if !seen_paths.contains(&path) {
-                    tx.execute("DELETE FROM files WHERE id = ?1", params![id])?;
-                    removed += 1;
-                }
+        let mut to_delete = Vec::new();
+        for (id, path) in rows {
+            if cancel.load(Ordering::Relaxed) {
+                return Ok(None);
             }
-            tx.commit()?;
-            Ok(removed)
-        })
+            if !seen_paths.contains(&path) {
+                to_delete.push(id);
+            }
+        }
+
+        let mut removed = 0usize;
+        for chunk in to_delete.chunks(200) {
+            if cancel.load(Ordering::Relaxed) {
+                return Ok(None);
+            }
+            removed += self.with_conn(|conn| {
+                let tx = conn.transaction()?;
+                let mut del_stmt = tx.prepare_cached("DELETE FROM files WHERE id = ?1")?;
+                for &id in chunk {
+                    del_stmt.execute(params![id])?;
+                }
+                drop(del_stmt);
+                tx.commit()?;
+                Ok(chunk.len())
+            })?;
+        }
+
+        Ok(Some(removed))
     }
 
     /// Stage 2a: finds `ok` files (`size > 0`) in `folder_ids` that share their exact `size`

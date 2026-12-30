@@ -7,6 +7,7 @@ const STATUS_TONE: Record<string, BadgeTone> = {
   idle: 'neutral',
   running: 'accent',
   paused: 'warning',
+  stopping: 'warning',
   completed: 'success',
   cancelled: 'neutral',
   failed: 'danger',

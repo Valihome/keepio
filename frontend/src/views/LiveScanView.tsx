@@ -1,15 +1,16 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
   Layers,
+  Loader2,
   Pause,
   Play,
   Radio,
   RotateCcw,
   Square,
 } from 'lucide-react';
-import { api } from '../api/client';
+import { api, ApiError } from '../api/client';
 import type { Job, ScanEvent } from '../api/types';
 import { useI18n } from '../i18n/I18nProvider';
 import { StatusBadge } from '../components/StatusBadge';
@@ -42,8 +43,13 @@ export const LiveScanView: React.FC<LiveScanViewProps> = ({
   const [eventData, setEventData] = useState<ScanEvent | null>(null);
   const [sseState, setSseState] = useState<'idle' | 'connected' | 'reconnecting'>('idle');
   const [actionBusy, setActionBusy] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const lastStatusRef = useRef<string | null>(null);
 
   useEffect(() => {
+    setStopping(false);
+    lastStatusRef.current = null;
+
     if (!activeJob) {
       setEventData(null);
       setSseState('idle');
@@ -57,9 +63,21 @@ export const LiveScanView: React.FC<LiveScanViewProps> = ({
     const handleProgress = (raw: MessageEvent) => {
       try {
         const parsed = JSON.parse(raw.data) as ScanEvent;
+        const prevStatus = lastStatusRef.current;
+        lastStatusRef.current = parsed.status;
         setEventData(parsed);
         setSseState('connected');
-        if (['completed', 'cancelled', 'failed', 'paused', 'running'].includes(parsed.status)) {
+
+        if (['completed', 'cancelled', 'failed', 'idle'].includes(parsed.status)) {
+          setStopping(false);
+        }
+
+        // Only refresh jobs/logs when status actually transitions (avoid flooding
+        // HTTP connections on every `running` progress tick during intense NAS I/O).
+        if (
+          prevStatus !== parsed.status &&
+          ['completed', 'cancelled', 'failed', 'paused', 'running'].includes(parsed.status)
+        ) {
           void onRefreshJobs();
         }
       } catch {
@@ -79,6 +97,26 @@ export const LiveScanView: React.FC<LiveScanViewProps> = ({
 
   const currentStatus = eventData?.status ?? activeJob?.status ?? 'idle';
   const currentStage = eventData?.stage ?? currentStatus;
+  const isStopping = stopping || currentStatus === 'stopping';
+
+  // Fallback status poll ONLY while stopping, so the UI still converges to `cancelled`
+  // cleanly even if the SSE connection briefly reconnects.
+  useEffect(() => {
+    if (!isStopping || !activeJob) return;
+    if (['completed', 'cancelled', 'failed', 'idle'].includes(activeJob.status)) {
+      setStopping(false);
+      setEventData((prev) =>
+        prev && prev.status === 'stopping'
+          ? { ...prev, status: activeJob.status, stage: activeJob.status }
+          : prev,
+      );
+      return;
+    }
+    const timer = window.setInterval(() => {
+      void onRefreshJobs();
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isStopping, activeJob?.id, activeJob?.status, onRefreshJobs]);
 
   const progressPct = useMemo(() => {
     if (!eventData) return currentStatus === 'completed' ? 100 : 0;
@@ -94,12 +132,56 @@ export const LiveScanView: React.FC<LiveScanViewProps> = ({
 
   const runControl = async (action: 'start' | 'pause' | 'resume' | 'cancel') => {
     if (!activeJob) return;
+
+    if (action === 'cancel') {
+      if (isStopping) return;
+      setStopping(true);
+      try {
+        const res = await api.cancelJob(activeJob.id);
+        if (res.status === 'stopping') {
+          setEventData((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  status: 'stopping',
+                  stage: 'stopping',
+                  message: t('liveScan.stoppingNotice'),
+                }
+              : {
+                  job_id: activeJob.id,
+                  status: 'stopping',
+                  stage: 'stopping',
+                  files_scanned: 0,
+                  files_unchanged: 0,
+                  files_processed: 0,
+                  files_total: 0,
+                  errors_skipped: 0,
+                  groups_found: 0,
+                  message: t('liveScan.stoppingNotice'),
+                  timestamp: Math.floor(Date.now() / 1000),
+                },
+          );
+        } else {
+          setStopping(false);
+          await onRefreshJobs();
+        }
+      } catch (err) {
+        setStopping(false);
+        await onRefreshJobs();
+        if (err instanceof ApiError && (err.status === 409 || err.status === 404)) {
+          onNotify(t('liveScan.alreadyStoppedNotice'), 'info');
+        } else {
+          onNotify(err instanceof Error ? err.message : String(err), 'error');
+        }
+      }
+      return;
+    }
+
     setActionBusy(true);
     try {
       if (action === 'start') await api.startJob(activeJob.id);
       if (action === 'pause') await api.pauseJob(activeJob.id);
       if (action === 'resume') await api.resumeJob(activeJob.id);
-      if (action === 'cancel') await api.cancelJob(activeJob.id);
       await onRefreshJobs();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), 'error');
@@ -184,7 +266,10 @@ export const LiveScanView: React.FC<LiveScanViewProps> = ({
               <h2 className="m-0 text-lg font-semibold" style={{ color: 'var(--text-primary)' }}>
                 {activeJob.name}
               </h2>
-              <StatusBadge status={currentStatus} pulse={currentStatus === 'running'} />
+              <StatusBadge
+                status={currentStatus}
+                pulse={currentStatus === 'running' || currentStatus === 'stopping'}
+              />
               <span
                 className="rounded-full px-2.5 py-0.5 text-xs font-medium"
                 style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}
@@ -217,7 +302,7 @@ export const LiveScanView: React.FC<LiveScanViewProps> = ({
               </button>
             )}
 
-            {currentStatus === 'running' && (
+            {currentStatus === 'running' && !isStopping && (
               <button
                 type="button"
                 disabled={actionBusy}
@@ -229,7 +314,7 @@ export const LiveScanView: React.FC<LiveScanViewProps> = ({
               </button>
             )}
 
-            {currentStatus === 'paused' && (
+            {currentStatus === 'paused' && !isStopping && (
               <button
                 type="button"
                 disabled={actionBusy}
@@ -241,15 +326,19 @@ export const LiveScanView: React.FC<LiveScanViewProps> = ({
               </button>
             )}
 
-            {(currentStatus === 'running' || currentStatus === 'paused') && (
+            {(currentStatus === 'running' || currentStatus === 'paused' || isStopping) && (
               <button
                 type="button"
-                disabled={actionBusy}
+                disabled={actionBusy || isStopping}
                 onClick={() => runControl('cancel')}
-                className="btn-danger inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium"
+                className="btn-danger inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium disabled:opacity-70"
               >
-                <Square className="h-3.5 w-3.5" />
-                {t('liveScan.cancel')}
+                {isStopping ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Square className="h-3.5 w-3.5" />
+                )}
+                {isStopping ? t('liveScan.stopping') : t('liveScan.cancel')}
               </button>
             )}
 
@@ -289,7 +378,7 @@ export const LiveScanView: React.FC<LiveScanViewProps> = ({
                     ? 'var(--status-danger)'
                     : currentStatus === 'completed'
                       ? 'var(--status-success)'
-                      : currentStatus === 'paused'
+                      : currentStatus === 'paused' || currentStatus === 'stopping'
                         ? 'var(--status-warning)'
                         : 'var(--accent-primary)',
               }}
