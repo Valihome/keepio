@@ -57,6 +57,16 @@ docker compose up -d
 
 ---
 
+## Instalare Desktop (Windows)
+
+1. Descarcă installer-ul **`Keepio_0.3.0_x64-setup.exe`** din [GitHub Releases](https://github.com/Valihome/keepio/releases).
+2. Rulează installer-ul și pornește **Keepio** din Start Menu.
+3. Folosește butonul **„Alege folder...”** pentru a selecta directorul local de scanat și acțiunea *Deschide în Explorer* pentru a localiza rapid fișierele.
+
+> Baza de date SQLite (`keepio.db`) este salvată local în `%APPDATA%\Keepio`.
+
+---
+
 ## Documentație
 - [Specificație Produs](docs/00-PRODUCT-SPEC.md)
 - [Arhitectură Tehnică](docs/01-ARCHITECTURE.md)
